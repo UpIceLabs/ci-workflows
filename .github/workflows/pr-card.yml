@@ -30,6 +30,13 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      - name: Find command-line tools on the runner
+        run: |
+          for directory in /usr/local/bin /opt/homebrew/bin; do
+            if [ -x "$directory/gh" ] || [ -x "$directory/python3" ]; then
+              printf '%s\n' "$directory" >> "$GITHUB_PATH"
+            fi
+          done
       - name: Resolve the current pull request and its base
         id: target
         env:
