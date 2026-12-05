@@ -19,5 +19,5 @@ validates a called workflow's requested permissions for all jobs at startup. A
 caller grants `actions: write` itself only to use the cancel workflow.
 
 The PR-card callable is the only job allowed `pull-requests: write`.
-It must execute the workflow package from the consumer's trusted base SHA and
+It must execute the workflow package from the consumer's current default-branch SHA and
 use PR metadata only as data. It never checks out a PR head.

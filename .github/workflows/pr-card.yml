@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       package-directory:
-        description: Repo-relative workflow package directory in the trusted base.
+        description: Repo-relative workflow package directory on the default branch.
         type: string
         default: vendor/workflow
       runs-on:
@@ -37,7 +37,7 @@ jobs:
               printf '%s\n' "$directory" >> "$GITHUB_PATH"
             fi
           done
-      - name: Resolve the current pull request and its base
+      - name: Resolve the pull request and the default-branch tool
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
@@ -48,6 +48,7 @@ jobs:
           import re
           import subprocess
           from pathlib import Path
+          from urllib.parse import quote
 
           def get(endpoint, *args):
               return json.loads(subprocess.check_output(
@@ -89,18 +90,22 @@ jobs:
           base, = base_shas
           if not re.fullmatch(r"[0-9a-f]{40}", base):
               raise SystemExit("Invalid trusted base")
+          default_branch = quote(get(f"repos/{repo}")["default_branch"])
+          tool = get(f"repos/{repo}/git/ref/heads/{default_branch}")["object"]["sha"]
+          if not re.fullmatch(r"[0-9a-f]{40}", tool):
+              raise SystemExit("Invalid default-branch commit")
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               numbers = " ".join(str(number) for number, _ in current)
-              output.write(f"prs={numbers}\nbase={base}\nhead={head}\n")
+              output.write(f"prs={numbers}\nbase={base}\nhead={head}\ntool={tool}\n")
           PY
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: steps.target.outputs.prs != ''
         with:
-          ref: ${{ steps.target.outputs.base }}
+          ref: ${{ steps.target.outputs.tool }}
           persist-credentials: false
 
-      - name: Refresh cards using the trusted base
+      - name: Refresh cards using the default-branch package
         if: steps.target.outputs.prs != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,7 +123,7 @@ jobs:
           root = Path.cwd()
           tool = (root / os.environ["PACKAGE_DIRECTORY"] / "bin/pr_card.py").resolve()
           if not tool.is_relative_to(root) or not tool.is_file():
-              raise SystemExit("PR card tool missing from the trusted base package")
+              raise SystemExit("PR card tool missing from the default-branch package")
           for number in os.environ["PR_NUMBERS"].split():
               subprocess.run([
                   sys.executable, str(tool), "--repo", os.environ["GITHUB_REPOSITORY"],
