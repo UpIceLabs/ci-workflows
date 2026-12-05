@@ -122,7 +122,7 @@ test('templates: reaper caller reports by default; ci-caller passes runs-on expl
  for (const job of Object.values(ci.jobs)) if (job.uses) assert.match(job.with['runs-on'], /^<ALLOWED_RUNNER_JSON/);
 });
 
-test('PR-card writes metadata using only the trusted base and the exact head', () => {
+test('PR-card checks out the default branch tool while preserving the exact PR head and base', t => {
  const workflow = read('.github/workflows/pr-card.yml');
  assert.deepEqual(Object.keys(workflow.on), ['workflow_call']);
  const job = workflow.jobs.refresh;
@@ -130,8 +130,28 @@ test('PR-card writes metadata using only the trusted base and the exact head', (
  assert.match(job.if, /pull_request_target/);
  assert.match(job.if, /workflow_run\.event == 'pull_request'/);
  const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@'));
- assert.equal(checkout.with.ref, '${{ steps.target.outputs.base }}');
  assert.equal(checkout.with['persist-credentials'], false);
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-card-ref-'));
+ t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+ const repo = 'example/repo', head = '1'.repeat(40), base = '2'.repeat(40), tool = '3'.repeat(40);
+ const event = path.join(dir, 'event.json'), output = path.join(dir, 'output');
+ fs.writeFileSync(event, JSON.stringify({pull_request:{number:4,head:{sha:head}}}));
+ const responses = {
+  [`repos/${repo}/pulls/4`]: {state:'open',head:{sha:head},base:{sha:base,repo:{full_name:repo}}},
+  [`repos/${repo}`]: {default_branch:'release/current'},
+  [`repos/${repo}/git/ref/heads/release/current`]: {object:{sha:tool}},
+ };
+ fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env node\n` +
+  `const response = ${JSON.stringify(responses)}[process.argv[3]];\n` +
+  `if (!response) process.exit(2);\nconsole.log(JSON.stringify(response));\n`, {mode:0o755});
+ const result = spawnSync('bash', ['-e', '-c', job.steps.find(s => s.id === 'target').run], {
+  encoding:'utf8', env:{...process.env, PATH:`${dir}:${process.env.PATH}`, GITHUB_REPOSITORY:repo,
+   GITHUB_EVENT_PATH:event, GITHUB_EVENT_NAME:'pull_request_target', GITHUB_OUTPUT:output},
+ });
+ assert.equal(result.status, 0, result.stderr);
+ const outputs = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(row => row.split('=')));
+ assert.deepEqual(outputs, {prs:'4',head,base,tool});
+ assert.equal(checkout.with.ref, '${{ steps.target.outputs.tool }}');
  const refresh = job.steps.at(-1);
  assert.match(refresh.run, /--expected-head/);
  assert.match(refresh.run, /--expected-base/);
