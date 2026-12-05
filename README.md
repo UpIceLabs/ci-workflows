@@ -123,7 +123,7 @@ protect CI policy changes with review and required checks outside this audit.
 
 ## Maintenance and security boundaries
 
-- Keep permissions read-only; never use `pull_request_target` to execute PR code.
+- Keep gate permissions read-only. The PR-card job may edit PR bodies and executes only trusted base code.
 - Do not grant public projects access to persistent internal runner groups, and
   do not point `runs-on` or `CI_RUNNER` at one for untrusted pull requests.
 - Pin third-party Actions by full commit and downloaded binaries by checksum.
@@ -135,6 +135,20 @@ protect CI policy changes with review and required checks outside this audit.
 - Changes are distributed by consumer SHA updates, not automatic fleet-wide rollout.
 - Generic utilities live here. Credentials, internal host inventories, deployment
   procedures, and operator logs belong in private repositories.
+
+## PR card caller
+
+Consumers that vendor the workflow package can call `pr-card.yml` by immutable
+commit from `pull_request_target` on `opened`, `synchronize`, and `reopened`.
+Grant the caller job `contents: read` and `pull-requests: write`. The callable
+reads the live PR head, checks out only its trusted base commit and runs the
+consumer's package in `vendor/workflow`. A repository that keeps the package
+elsewhere passes `package-directory`.
+
+Consumers with an existing `workflow_run: requested` PR-gate dispatcher can
+invoke the same callable there. Filter the caller to the primary PR workflow
+so parallel gates do not refresh the same card twice. The refresh job changes
+PR body metadata and has no role in merge admission.
 
 ## Verify locally
 

@@ -8,7 +8,7 @@ const yaml = require('../reachability/node_modules/js-yaml');
 const root = path.resolve(__dirname, '..');
 const read = file => yaml.load(fs.readFileSync(path.join(root, file), 'utf8'));
 const reaperFiles = ['stuck-run-reaper.yml', 'stuck-run-reaper-cancel.yml'];
-const reusable = ['node-gates.yml', 'python-gates.yml', 'secret-scan.yml'];
+const reusable = ['node-gates.yml', 'python-gates.yml', 'secret-scan.yml', 'pr-card.yml'];
 test('public workflows use hosted runners, read-only permissions and pinned Actions', () => {
  for (const file of fs.readdirSync(path.join(root, '.github/workflows'))) {
   const workflow = read(`.github/workflows/${file}`);
@@ -61,7 +61,7 @@ test('the library declares an unconditional secret scan route', () => {
  const manifest=JSON.parse(fs.readFileSync(path.join(root,'.github/ci-checks.json'),'utf8'));
  assert.equal(audit(root,manifest)[0].unconditional_pr,true);
 });
-test('all three reusable gates share one runs-on expression', () => {
+test('hosted-by-default reusable workflows share one runs-on expression', () => {
  const expressions = reusable.map(file => Object.values(read(`.github/workflows/${file}`).jobs)[0]['runs-on']);
  assert.equal(new Set(expressions).size, 1);
 });
@@ -120,4 +120,24 @@ test('templates: reaper caller reports by default; ci-caller passes runs-on expl
  assert.match(caller, /#\s+uses: .*stuck-run-reaper-cancel\.yml@/);
  const ci = read('templates/ci-caller.yml');
  for (const job of Object.values(ci.jobs)) if (job.uses) assert.match(job.with['runs-on'], /^<ALLOWED_RUNNER_JSON/);
+});
+
+test('PR-card writes metadata using only the trusted base and the exact head', () => {
+ const workflow = read('.github/workflows/pr-card.yml');
+ assert.deepEqual(Object.keys(workflow.on), ['workflow_call']);
+ const job = workflow.jobs.refresh;
+ assert.deepEqual(job.permissions, {contents:'read', 'pull-requests':'write'});
+ assert.match(job.if, /pull_request_target/);
+ assert.match(job.if, /workflow_run\.event == 'pull_request'/);
+ const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+ assert.equal(checkout.with.ref, '${{ steps.target.outputs.base }}');
+ assert.equal(checkout.with['persist-credentials'], false);
+ const refresh = job.steps.at(-1);
+ assert.match(refresh.run, /--expected-head/);
+ assert.match(refresh.run, /--expected-base/);
+ assert.match(refresh.run, /is_relative_to\(root\)/);
+ const writers = fs.readdirSync(path.join(root, '.github/workflows'))
+   .filter(file => /pull-requests:\s*write/.test(
+     fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8')));
+ assert.deepEqual(writers, ['pr-card.yml']);
 });
