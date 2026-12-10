@@ -3,6 +3,7 @@ on:
   workflow_call:
     inputs:
       node-version: {type: string, default: "24"}
+      pnpm-version: {type: string, default: "10.34.10"}
       working-directory: {type: string, default: "."}
       run-lint: {type: boolean, default: true}
       run-typecheck: {type: boolean, default: true}
@@ -15,14 +16,12 @@ jobs:
   gates:
     runs-on: ${{ fromJSON(startsWith(inputs['runs-on'] || vars.CI_RUNNER || 'ubuntu-latest', '[') && (inputs['runs-on'] || vars.CI_RUNNER || 'ubuntu-latest') || format('["{0}"]', inputs['runs-on'] || vars.CI_RUNNER || 'ubuntu-latest')) }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
-    defaults:
-      run:
-        working-directory: ${{ inputs.working-directory }}
+    defaults: {run: {working-directory: "${{ inputs.working-directory }}"}}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: {package_json_file: "${{ inputs.working-directory }}/package.json"}
+        with: {version: "${{ inputs.pnpm-version }}", package_json_file: "${{ inputs.working-directory }}/package.json"}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: "${{ inputs.node-version }}", cache: pnpm, cache-dependency-path: "${{ inputs.working-directory }}/pnpm-lock.yaml"}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

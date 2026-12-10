@@ -170,6 +170,9 @@ test('canonical gates fit 35 lines and keep cache/install/check contracts', () =
  });
  assert.equal(node.on.workflow_call.inputs['node-version'].default, '24');
  const n = node.jobs.gates.steps;
+ const fixture = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/node/package.json'), 'utf8'));
+ assert.equal(fixture.packageManager, 'pnpm@' + node.on.workflow_call.inputs['pnpm-version'].default);
+ assert.equal(n.find(s => s.uses?.startsWith('pnpm/action-setup@')).with.version, '${{ inputs.pnpm-version }}');
  assert.equal(n.find(s => s.uses?.startsWith('actions/setup-node@')).with.cache, 'pnpm');
  assert.match(n.find(s => s.uses?.startsWith('actions/cache@')).with.key, /hashFiles.*pnpm-lock\.yaml.*github\.sha/);
  assert.ok(n.some(s => s.run === 'pnpm install --frozen-lockfile'));

@@ -33,10 +33,11 @@ Reusable workflows:
   fail when no tests are collected. Inputs: `python-version`, `working-directory`,
   `run-lint`, `run-tests`, `runs-on`, `timeout-minutes` (default 15).
 - `node-gates.yml`: Node 24, pnpm frozen-lockfile install, lint, typecheck, test, build.
+  Defaults to pnpm 10.34.10; set `pnpm-version` to match the project pin.
   Requires a committed pnpm-lock.yaml and pinned packageManager in package.json
   at working-directory. Caches pnpm store and Next.js .next/cache (per dependency
   hash and commit, with dependency-matched restore). Missing enabled scripts fail.
-  Inputs: `node-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `runs-on`, `timeout-minutes` (default 15).
+  Inputs: `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `runs-on`, `timeout-minutes` (default 15).
 - `stuck-run-reaper.yml` (report only, read-only permissions everywhere) and
   `stuck-run-reaper-cancel.yml` (reports and cancels; the only workflow requesting
   `actions: write`, so only callers that choose it grant that permission). Both
