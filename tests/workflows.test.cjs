@@ -161,3 +161,37 @@ test('PR-card checks out the default branch tool while preserving the exact PR h
      fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8')));
  assert.deepEqual(writers, ['pr-card.yml']);
 });
+
+test('canonical gates fit 35 lines and keep cache/install/check contracts', () => {
+ const [node, python, secret] = ['node-gates', 'python-gates', 'secret-scan'].map(name => {
+  const file = `.github/workflows/${name}.yml`;
+  assert.ok(fs.readFileSync(path.join(root, file), 'utf8').trimEnd().split('\n').length <= 35, file);
+  return read(file);
+ });
+ assert.equal(node.on.workflow_call.inputs['node-version'].default, '24');
+ const n = node.jobs.gates.steps;
+ const fixture = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/node/package.json'), 'utf8'));
+ assert.equal(fixture.packageManager, 'pnpm@' + node.on.workflow_call.inputs['pnpm-version'].default);
+ assert.equal(n.find(s => s.uses?.startsWith('pnpm/action-setup@')).with.version, '${{ inputs.pnpm-version }}');
+ assert.equal(n.find(s => s.uses?.startsWith('actions/setup-node@')).with.cache, 'pnpm');
+ assert.match(n.find(s => s.uses?.startsWith('actions/cache@')).with.key, /hashFiles.*pnpm-lock\.yaml.*github\.sha/);
+ assert.ok(n.some(s => s.run === 'pnpm install --frozen-lockfile'));
+ for (const [name, command, input] of [['Lint','pnpm run lint','lint'], ['Typecheck','pnpm run typecheck','typecheck'], ['Test','pnpm test','tests'], ['Build','pnpm run build','build']]) {
+  const step = n.find(s => s.name === name);
+  assert.equal(node.on.workflow_call.inputs[`run-${input}`].default, true);
+  assert.equal(step.if, '${{ inputs.run-' + input + ' }}');
+  assert.equal(step.run, command);
+ }
+ const p = python.jobs.gates.steps;
+ const uv = p.find(s => s.uses?.startsWith('astral-sh/setup-uv@'));
+ assert.equal(uv.with['enable-cache'], true);
+ assert.equal(uv.with['activate-environment'], true);
+ assert.match(p.find(s => s.name === 'Install').run, /uv sync --locked --active/);
+ assert.equal(p.find(s => s.name === 'Test (pytest)').run, 'python -m pytest -q');
+ const scan = secret.jobs.scan;
+ assert.equal(scan.if, undefined);
+ assert.equal(scan.steps[0].with['fetch-depth'], 0);
+ assert.match(scan.steps.find(s => s.name === 'Install pinned Gitleaks CLI').run, /sha256sum --check --strict/);
+ assert.equal(scan.steps.at(-1).if, undefined);
+ assert.equal(scan.steps.at(-1).run, 'gitleaks git --redact --log-opts="--all" .');
+});

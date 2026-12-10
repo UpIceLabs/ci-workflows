@@ -26,11 +26,18 @@ Reusable workflows:
 - `secret-scan.yml`: checksum-pinned Gitleaks CLI, full fetched history, redacted
   output. No organization license or caller secret needed. Failure blocks the job.
   Inputs: `runs-on`, `timeout-minutes` (default 10).
-- `python-gates.yml`: install project dependencies, Ruff, pytest. Enabled tests
+- `python-gates.yml`: uv with dependency-hash cache (lockfiles, requirements, project metadata),
+  fresh activated environment, Ruff, pytest. If uv.lock exists, run locked sync;
+  declare Ruff and pytest in the default dev dependencies. Otherwise install
+  existing requirements and project dev extra plus pinned tools. Enabled tests
   fail when no tests are collected. Inputs: `python-version`, `working-directory`,
   `run-lint`, `run-tests`, `runs-on`, `timeout-minutes` (default 15).
-- `node-gates.yml`: npm ci, lint, typecheck, test. Missing enabled scripts fail.
-  Inputs: `node-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `runs-on`, `timeout-minutes` (default 15).
+- `node-gates.yml`: Node 24, pnpm frozen-lockfile install, lint, typecheck, test, build.
+  Defaults to pnpm 10.34.10; set `pnpm-version` to match the project pin.
+  Requires a committed pnpm-lock.yaml and pinned packageManager in package.json
+  at working-directory. Caches pnpm store and Next.js .next/cache (per dependency
+  hash and commit, with dependency-matched restore). Missing enabled scripts fail.
+  Inputs: `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `runs-on`, `timeout-minutes` (default 15).
 - `stuck-run-reaper.yml` (report only, read-only permissions everywhere) and
   `stuck-run-reaper-cancel.yml` (reports and cancels; the only workflow requesting
   `actions: write`, so only callers that choose it grant that permission). Both
@@ -46,6 +53,16 @@ Reusable workflows:
   self-hosted runner such as `'["self-hosted","auditor"]'`; deliberately not
   `CI_RUNNER`, so the reaper does not queue behind the runs it reaps),
   `timeout-minutes` (default 5).
+
+### Migration to canonical gates
+
+Existing callers pinned to old revisions remain unchanged. Before updating the
+SHA, migrate npm projects to pnpm and commit the lockfile; add a build script
+or explicitly opt out with `run-build: false` for non-build projects. For
+monorepos, working-directory must point to the lockfile/package manifest root.
+Use a current Actions runner supporting Node 24 actions (checkout v7 and
+setup-node v7). The T0 secret scan remains unconditional and checksum pinned;
+require its check separately from optional lint/test/build gates.
 
 ## Starter caller workflow
 
@@ -103,7 +120,7 @@ advisory with `continue-on-error: true`, and must not describe that as enforceme
 
 ```yaml
 steps:
-  - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     with:
       persist-credentials: false
   - uses: UpIceLabs/ci-workflows/reachability@REVIEWED_COMMIT_SHA
