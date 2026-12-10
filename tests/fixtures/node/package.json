@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "lint": "node --check smoke.test.cjs",
-    "test": "node --test smoke.test.cjs"
-  }
+    "test": "node --test smoke.test.cjs",
+    "build": "node --check smoke.test.cjs"
+  },
+  "packageManager": "pnpm@11.12.0"
 }
