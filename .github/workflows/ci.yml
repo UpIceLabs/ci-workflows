@@ -45,3 +45,7 @@ jobs:
     uses: ./.github/workflows/python-gates.yml
     with:
       working-directory: tests/fixtures/python
+  rust-smoke:
+    uses: ./.github/workflows/rust-gates.yml
+    with:
+      working-directory: tests/fixtures/rust

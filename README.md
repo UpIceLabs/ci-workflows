@@ -32,6 +32,14 @@ Reusable workflows:
   existing requirements and project dev extra plus pinned tools. Enabled tests
   fail when no tests are collected. Inputs: `python-version`, `working-directory`,
   `run-lint`, `run-tests`, `runs-on`, `timeout-minutes` (default 15).
+- `rust-gates.yml` runs `cargo test --workspace --locked` with the runner's
+  Rust toolchain. Choose a runner with Cargo, rustc, rustdoc and required
+  system libraries. Set `working-directory` to the workspace root containing
+  Cargo.lock. A missing lock, a failed command or no passing standard Rust
+  harness tests fails the job. Custom harnesses without standard summaries
+  need a separate check. Only registry archives are cached by OS, architecture
+  and lockfile hash. Inputs also include `runs-on` and `timeout-minutes`
+  (default 15).
 - `node-gates.yml`: Node 24, pnpm frozen-lockfile install, lint, typecheck, test, build.
   Defaults to pnpm 10.34.10; set `pnpm-version` to match the project pin.
   Requires a committed pnpm-lock.yaml and pinned packageManager in package.json
@@ -172,7 +180,7 @@ PR body metadata and has no role in merge admission.
 
 ## Verify locally
 
-Requires Node.js 22+, npm, Python 3.12+ and pytest.
+Requires Node.js 22+, npm, Python 3.12+, pytest and stable Rust with Cargo and rustdoc on PATH.
 
 ```sh
 npm ci --ignore-scripts --prefix reachability
