@@ -296,3 +296,49 @@ test('Rust media setup requires Linux x64 before calling the verified release', 
   assert.equal(result.status, expected, result.stderr);
  }
 });
+
+test('Rust dependency tuning is opt-in, keeps workspace settings and propagates test failures', t => {
+ const workflow = read('.github/workflows/rust-gates.yml');
+ const step = workflow.jobs.gates.steps.at(-1);
+ assert.deepEqual(workflow.on.workflow_call.inputs['unoptimized-test-dependencies'], {type:'boolean', default:false});
+ assert.equal(step.env.UNOPTIMIZED_TEST_DEPENDENCIES, '${{ inputs.unoptimized-test-dependencies }}');
+ assert.equal(read('.github/workflows/ci.yml').jobs['rust-smoke'].with['unoptimized-test-dependencies'], true);
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-profile-'));
+ t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+ fs.cpSync(path.join(root, 'tests/fixtures/rust'), dir, {recursive:true});
+ fs.mkdirSync(path.join(dir, 'dep/src'), {recursive:true});
+ fs.appendFileSync(path.join(dir, 'Cargo.toml'), `
+[dependencies]
+probe = {path = "dep"}
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2
+`);
+ fs.writeFileSync(path.join(dir, 'dep/Cargo.toml'), '[package]\nname="probe"\nversion="0.1.0"\nedition="2021"\n');
+ const build = 'fn main(){println!("cargo:rustc-env=COMPILE_LEVEL={}",std::env::var("OPT_LEVEL").unwrap());}';
+ for (const f of ['build.rs','dep/build.rs']) fs.writeFileSync(path.join(dir, f),build);
+ fs.writeFileSync(path.join(dir,'dep/src/lib.rs'),'pub const LEVEL: &str = env!("COMPILE_LEVEL");');
+ fs.writeFileSync(path.join(dir,'src/lib.rs'),`
+#[test] fn profile() {
+    assert!(cfg!(debug_assertions));
+    assert_eq!(env!("COMPILE_LEVEL"), "1");
+    assert_eq!(probe::LEVEL, std::env::var("EXPECTED_LEVEL").unwrap());
+}
+`);
+ const lock = spawnSync('cargo',['generate-lockfile','--offline'],{cwd:dir,encoding:'utf8',timeout:30000});
+ assert.equal(lock.status,0,lock.stderr);
+ const run = (flag,expected) => spawnSync('bash',['-c',step.run],{
+  cwd:dir,encoding:'utf8',timeout:60000,
+  env:{...process.env,CARGO_NET_OFFLINE:'true',RUNNER_TEMP:dir,
+       UNOPTIMIZED_TEST_DEPENDENCIES:flag,EXPECTED_LEVEL:expected},
+ });
+ for (const [flag,expected] of [['false','2'],['true','0'],['false','2']]) {
+  const job=run(flag,expected);
+  assert.equal(job.status,0,job.stdout+job.stderr);
+  assert.match(job.stdout,/test result: ok\. 1 passed/);
+ }
+ const failed=run('true','2');
+ assert.ok(failed.status>0);
+ assert.match(failed.stdout,/test result: FAILED/);
+});

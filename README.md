@@ -38,7 +38,14 @@ Reusable workflows:
   Cargo.lock. A missing lock, a failed command or no passing standard Rust
   harness tests fails the job. Custom harnesses without standard summaries
   need a separate check. Only registry archives are cached by OS, architecture
-  and lockfile hash. Inputs also include `runs-on` and `timeout-minutes`
+  and lockfile hash. The optional boolean `unoptimized-test-dependencies`
+  defaults to false. When enabled, Cargo receives
+  `--config 'profile.test.package."*".opt-level=0'` for this test invocation.
+  This overrides the wildcard dependency optimization level for tests.
+  Workspace members retain their own settings. More specific package overrides
+  can take precedence. Measure both build and test time before opting in,
+  especially for CPU-intensive tests. Leave it off for optimization-sensitive
+  checks. Inputs also include `runs-on` and `timeout-minutes`
   (default 15). For media tests on Linux x64, set `require-ffmpeg: true`.
   The pinned [FFmpeg action](#verified-ffmpeg) checks the archive digest,
   ffmpeg, ffprobe and real H.264/AAC output before tests. Other platforms fail when

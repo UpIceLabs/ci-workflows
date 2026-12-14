@@ -58,4 +58,5 @@ jobs:
     uses: ./.github/workflows/rust-gates.yml
     with:
       working-directory: tests/fixtures/rust
+      unoptimized-test-dependencies: true
       require-ffmpeg: true

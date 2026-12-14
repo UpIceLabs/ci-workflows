@@ -3,6 +3,7 @@ on:
   workflow_call:
     inputs:
       working-directory: {type: string, default: "."}
+      unoptimized-test-dependencies: {type: boolean, default: false}
       require-ffmpeg: {type: boolean, default: false}
       runs-on: {type: string, default: ""}
       timeout-minutes: {type: number, default: 15}
@@ -34,13 +35,19 @@ jobs:
           path: ~/.cargo/registry/cache
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.working-directory)) }}
       - name: Test locked workspace
+        env:
+          UNOPTIMIZED_TEST_DEPENDENCIES: ${{ inputs.unoptimized-test-dependencies }}
         shell: bash
         run: |
           set -euo pipefail
           test -s Cargo.lock
           log=$(mktemp "$RUNNER_TEMP/rust-tests.XXXXXXXX")
           trap 'rm -f "$log"' EXIT
-          cargo test --workspace --locked --color never | tee "$log"
+          set --
+          if [[ "${UNOPTIMIZED_TEST_DEPENDENCIES:-false}" == true ]]; then
+            set -- --config 'profile.test.package."*".opt-level=0'
+          fi
+          cargo test --workspace --locked --color never "$@" | tee "$log"
           if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$log"; then
             echo "::error::No passing Rust tests reported by the standard test harness"
             exit 1
