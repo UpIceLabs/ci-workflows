@@ -30,6 +30,15 @@ jobs:
       - run: npm test --prefix reachability
       - run: node --test tests/*.test.cjs
       - uses: ./reachability
+      - uses: ./ffmpeg
+      - name: Confirm verified media tools on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in ffmpeg ffprobe; do
+            [[ "$(command -v "$tool")" == "$RUNNER_TEMP"/ffmpeg.*/bin/"$tool" ]]
+            "$tool" -version
+          done
   npm-smoke:
     uses: ./.github/workflows/node-gates.yml
     with:
