@@ -45,7 +45,9 @@ Reusable workflows:
   Requires a committed pnpm-lock.yaml and pinned packageManager in package.json
   at working-directory. Caches pnpm store and Next.js .next/cache (per dependency
   hash and commit, with dependency-matched restore). Missing enabled scripts fail.
-  Inputs: `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `runs-on`, `timeout-minutes` (default 15).
+  Set `use-npm: true` for npm ci with a committed package-lock.json instead.
+  This skips pnpm setup and keys both caches on the npm lockfile.
+  Inputs: `use-npm`, `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `runs-on`, `timeout-minutes` (default 15).
 - `stuck-run-reaper.yml` (report only, read-only permissions everywhere) and
   `stuck-run-reaper-cancel.yml` (reports and cancels; the only workflow requesting
   `actions: write`, so only callers that choose it grant that permission). Both
@@ -65,7 +67,7 @@ Reusable workflows:
 ### Migration to canonical gates
 
 Existing callers pinned to old revisions remain unchanged. Before updating the
-SHA, migrate npm projects to pnpm and commit the lockfile; add a build script
+SHA, select the package manager and commit its lockfile. Add a build script
 or explicitly opt out with `run-build: false` for non-build projects. For
 monorepos, working-directory must point to the lockfile/package manifest root.
 Use a current Actions runner supporting Node 24 actions (checkout v7 and
