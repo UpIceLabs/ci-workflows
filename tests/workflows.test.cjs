@@ -8,7 +8,7 @@ const yaml = require('../reachability/node_modules/js-yaml');
 const root = path.resolve(__dirname, '..');
 const read = file => yaml.load(fs.readFileSync(path.join(root, file), 'utf8'));
 const reaperFiles = ['stuck-run-reaper.yml', 'stuck-run-reaper-cancel.yml'];
-const reusable = ['node-gates.yml', 'python-gates.yml', 'secret-scan.yml', 'pr-card.yml'];
+const reusable = ['rust-gates.yml', 'node-gates.yml', 'python-gates.yml', 'secret-scan.yml', 'pr-card.yml'];
 test('public workflows use hosted runners, read-only permissions and pinned Actions', () => {
  for (const file of fs.readdirSync(path.join(root, '.github/workflows'))) {
   const workflow = read(`.github/workflows/${file}`);
@@ -194,4 +194,46 @@ test('canonical gates fit 35 lines and keep cache/install/check contracts', () =
  assert.match(scan.steps.find(s => s.name === 'Install pinned Gitleaks CLI').run, /sha256sum --check --strict/);
  assert.equal(scan.steps.at(-1).if, undefined);
  assert.equal(scan.steps.at(-1).run, 'gitleaks git --redact --log-opts="--all" .');
+});
+
+test('Rust workflow runs locked tests and rejects failures, empty and ignored suites', t => {
+ const workflow = read('.github/workflows/rust-gates.yml');
+ const job = workflow.jobs.gates;
+ const ci = read('.github/workflows/ci.yml').jobs['rust-smoke'];
+ assert.equal(ci.uses, './.github/workflows/rust-gates.yml');
+ assert.equal(ci.with['working-directory'], 'tests/fixtures/rust');
+ const cache = job.steps.find(s => s.uses?.startsWith('actions/cache@'));
+ assert.equal(cache.with.path, '~/.cargo/registry/cache');
+ assert.match(cache.with.key, /runner.os.*runner.arch.*Cargo.lock/);
+ assert.equal(cache.with['restore-keys'], undefined);
+ const step = job.steps.at(-1);
+ assert.equal(step.if, undefined);
+ assert.equal(step['continue-on-error'], undefined);
+ assert.match(step.run, /cargo test --workspace --locked/);
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-gate-'));
+ t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+ fs.cpSync(path.join(root, ci.with['working-directory']), dir, {recursive:true});
+ const run = () => spawnSync('bash', ['-c', step.run], {
+  cwd:dir, env:{...process.env, RUNNER_TEMP:dir, CARGO_NET_OFFLINE:'true'},
+  encoding:'utf8', timeout:60000,
+ });
+ const green = run();
+ assert.equal(green.status, 0, green.stdout + green.stderr);
+ for (const source of ['', '#[test] #[ignore] fn unused() {}',
+   '#[test] fn works() {} #[test] fn broken() {panic!()}']) {
+  fs.writeFileSync(path.join(dir,'src/lib.rs'),source);
+  const result = run();
+  assert.ok(result.status > 0, result.stdout + result.stderr);
+ }
+ fs.writeFileSync(path.join(dir,'src/lib.rs'),'#[test] fn works() {}');
+ // A passing unit suite must not hide a later failing integration binary.
+ fs.mkdirSync(path.join(dir, 'tests'));
+ const integration = path.join(dir, 'tests/failure.rs');
+ fs.writeFileSync(integration, '#[test] fn later_failure() { panic!() }');
+ const mixed = run();
+ assert.match(mixed.stdout, /test result: ok.*1 passed/);
+ assert.ok(mixed.status > 0);
+ fs.unlinkSync(integration);
+ fs.unlinkSync(path.join(dir,'Cargo.lock'));
+ assert.ok(run().status > 0);
 });
