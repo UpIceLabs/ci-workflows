@@ -84,6 +84,30 @@ Use a current Actions runner supporting Node 24 actions (checkout v7 and
 setup-node v7). The T0 secret scan remains unconditional and checksum pinned;
 require its check separately from optional lint/test/build gates.
 
+## Linux desktop Rust checks
+
+For projects that already combine full-history scanning, build, test and
+Clippy in one required job, keep its name, triggers, runner, timeout and
+read-only permissions. Use a disposable Ubuntu x64 or ARM64 runner with
+sudo, a root Cargo package and a committed Cargo.lock. Replace the steps
+with the following after pinning the reviewed action revision.
+
+```yaml
+steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    with:
+      fetch-depth: 0
+      persist-credentials: false
+  - uses: UpIceLabs/ci-workflows/rust-desktop@REVIEWED_COMMIT_SHA
+```
+
+The action rejects shallow history and runs checksum-verified Gitleaks over
+all fetched refs with redaction. It installs Linux GUI packages and stable
+Rust with Clippy, then runs the locked build, tests and all-target Clippy.
+At least one standard harness test must pass. Only default-branch pushes
+can save the Rust cache. Keep any separately required secret scan in place.
+The reusable Rust test workflow and its defaults are unchanged.
+
 ## Starter caller workflow
 
 Copy `templates/ci-caller.yml` into the consumer repository and replace

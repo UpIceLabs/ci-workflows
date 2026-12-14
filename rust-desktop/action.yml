@@ -1,0 +1,59 @@
+name: Rust desktop checks
+description: Scan full history, build, test and lint a Linux desktop Cargo package
+runs:
+  using: composite
+  steps:
+    - name: Check history
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "$(git rev-parse --is-shallow-repository)" != false ]]; then
+          echo "::error::Desktop checks need a full checkout with fetch-depth 0"
+          exit 1
+        fi
+    - name: Scan for secrets
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "$(uname -m)" in
+          x86_64|amd64) arch=x64; sha=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+          aarch64|arm64) arch=arm64; sha=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+          *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+        esac
+        scan_dir="$(mktemp -d "${RUNNER_TEMP}/gitleaks.XXXXXX")"
+        trap 'rm -rf "$scan_dir"' EXIT
+        curl --fail --silent --show-error --location --retry 3 \
+          "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_${arch}.tar.gz" \
+          --output "$scan_dir/gitleaks.tar.gz"
+        echo "${sha}  $scan_dir/gitleaks.tar.gz" | sha256sum --check --strict
+        tar -xzf "$scan_dir/gitleaks.tar.gz" -C "$scan_dir" gitleaks
+        "$scan_dir/gitleaks" git --redact --log-opts="--all" .
+    - name: Install GUI build dependencies
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
+    - name: Stable Rust
+      uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+        components: clippy
+    - name: Cache Rust
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      with:
+        save-if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    - name: Build
+      shell: bash
+      run: cargo build --locked
+    - name: Test
+      shell: bash
+      run: |
+        set -euo pipefail
+        log=$(mktemp "$RUNNER_TEMP/desktop-tests.XXXXXXXX")
+        trap 'rm -f "$log"' EXIT
+        cargo test --locked --color never | tee "$log"
+        if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$log"; then
+          echo "::error::No passing Rust tests reported by the standard test harness"
+          exit 1
+        fi
+    - name: Clippy
+      shell: bash
+      run: cargo clippy --locked --all-targets
