@@ -49,3 +49,4 @@ jobs:
     uses: ./.github/workflows/rust-gates.yml
     with:
       working-directory: tests/fixtures/rust
+      require-ffmpeg: true
