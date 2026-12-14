@@ -4,6 +4,9 @@ runs:
   using: composite
   steps:
     - name: Check history
+      id: history
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       shell: bash
       run: |
         set -euo pipefail
@@ -11,6 +14,11 @@ runs:
           echo "::error::Desktop checks need a full checkout with fetch-depth 0"
           exit 1
         fi
+        save=false
+        if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$DEFAULT_BRANCH" ] && [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
+          save=true
+        fi
+        echo "save=$save" >> "$GITHUB_OUTPUT"
     - name: Scan for secrets
       shell: bash
       run: |
@@ -39,7 +47,7 @@ runs:
     - name: Cache Rust
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       with:
-        save-if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        save-if: ${{ steps.history.outputs.save == 'true' }}
     - name: Build
       shell: bash
       run: cargo build --locked

@@ -24,7 +24,9 @@ test('desktop gate scans full history before setup and runs all locked checks', 
  assert.match(steps[2].run,/libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev/);
  assert.equal(steps[3].with.components,'clippy');
  assert.equal(steps[3].with.toolchain,'stable');
- assert.equal(steps[4].with['save-if'],"${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}");
+ assert.equal(steps[0].id,'history');
+ assert.equal(steps[0].env.DEFAULT_BRANCH,'${{ github.event.repository.default_branch }}');
+ assert.equal(steps[4].with['save-if'],"${{ steps.history.outputs.save == 'true' }}");
  assert.equal(steps[5].run,'cargo build --locked');
  assert.match(steps[6].run,/cargo test --locked --color never/);
  assert.equal(steps[7].run,'cargo clippy --locked --all-targets');
@@ -37,16 +39,26 @@ test('desktop gate rejects shallow history, absent locks, empty and failing test
  const steps = read('rust-desktop/action.yml').runs.steps;
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'desktop-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- const run = (index,cwd=dir) => spawnSync('bash',['-eo','pipefail','-c',steps[index].run],{
-  cwd,encoding:'utf8',timeout:60000,env:{...process.env,RUNNER_TEMP:dir,CARGO_NET_OFFLINE:'true'}
+ const output=path.join(dir,'outputs');
+ const run = (index,cwd=dir,event='pull_request',ref='refs/pull/1/merge') => spawnSync('bash',['-eo','pipefail','-c',steps[index].run],{
+  cwd,encoding:'utf8',timeout:60000,env:{...process.env,RUNNER_TEMP:dir,CARGO_NET_OFFLINE:'true',
+   DEFAULT_BRANCH:'main',GITHUB_EVENT_NAME:event,GITHUB_REF:ref,GITHUB_OUTPUT:output}
  });
  fs.cpSync(path.join(root,'tests/fixtures/rust'),dir,{recursive:true});
  const git=(...args)=>assert.equal(spawnSync('git',args,{cwd:dir}).status,0);
+ assert.equal(run(0).status,1);
  git('init','-q');
  git('add','.');
  git('-c','user.name=test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','commit','-qm','fixture');
  git('clone','-q','--depth=1',require('node:url').pathToFileURL(dir).href,'shallow');
- assert.equal(run(0).status,0);
+ for(const [event,ref,save] of [
+  ['push','refs/heads/main',true],['push','refs/heads/Main',false],
+  ['push','refs/tags/main',false],['pull_request','refs/heads/main',false],
+ ]){
+  fs.writeFileSync(output,'');
+  assert.equal(run(0,dir,event,ref).status,0);
+  assert.equal(fs.readFileSync(output,'utf8').trim(),'save='+save);
+ }
  assert.equal(run(0,path.join(dir,'shallow')).status,1);
  for(const index of [5,6,7]){
   const r=run(index);
