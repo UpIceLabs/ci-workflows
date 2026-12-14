@@ -31,7 +31,7 @@ function run(t, arch, fault = '') {
  script('curl', 'printf "%s\\n" "$@" > "$RUNNER_TEMP/url"', 'printf sample > "$2"');
  script('tar', 'touch "$RUNNER_TEMP/extracted"', 'mkdir bin', 'cp "$RUNNER_TEMP/fake" bin/ffmpeg',
   'if [[ "$FAULT" != missing ]]; then cp "$RUNNER_TEMP/fake" bin/ffprobe; fi');
- script('fake', 'if [[ "$1" == -version ]]; then exit 0; fi',
+ script('fake', 'if [[ "$1" == -version ]]; then [[ "$0" != */"$FAULT" ]]; exit; fi',
   'if [[ "$0" == */ffmpeg ]]; then',
   ' [[ "$*" == *libx264* && "$*" == *aac* && "$FAULT" != encode ]] || exit 1',
   ' touch smoke.mp4', 'else', ' test -f smoke.mp4',
@@ -67,5 +67,5 @@ test('verified media download selects the matching archive and digest', t => {
  run(t, 'X86');
 });
 test('media failures never publish PATH', t => {
- for (const fault of ['missing','encode','video','audio']) run(t,'X64',fault);
+ for (const fault of ['ffmpeg','ffprobe','missing','encode','video','audio']) run(t,'X64',fault);
 });

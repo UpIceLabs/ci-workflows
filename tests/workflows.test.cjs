@@ -274,37 +274,25 @@ test('Rust workflow runs locked tests and rejects failures, empty and ignored su
  assert.ok(run().status > 0);
 });
 
-test('Rust media setup verifies the archive and both tools before exporting PATH', t => {
+test('Rust media setup requires Linux x64 before calling the verified release', () => {
  const workflow = read('.github/workflows/rust-gates.yml');
  assert.deepEqual(workflow.on.workflow_call.inputs['require-ffmpeg'], {type:'boolean', default:false});
  assert.equal(read('.github/workflows/ci.yml').jobs['rust-smoke'].with['require-ffmpeg'], true);
  const steps = workflow.jobs.gates.steps;
+ const guard = steps.find(s => s.name === 'Check media runner');
  const setup = steps.find(s => s.name === 'Install verified media tools');
- assert.equal(setup.if, 'inputs.require-ffmpeg');
- assert.equal(setup['continue-on-error'], undefined);
+ for (const step of [guard, setup]) {
+  assert.equal(step.if, 'inputs.require-ffmpeg');
+  assert.equal(step['continue-on-error'], undefined);
+ }
+ assert.equal(guard.shell, 'bash');
+ assert.ok(steps.indexOf(guard) < steps.indexOf(setup));
  assert.ok(steps.indexOf(setup) < steps.indexOf(steps.find(s => s.name === 'Test locked workspace')));
- assert.match(setup.env.SHA256, /^[a-f0-9]{64}$/);
- const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media gate-'));
- t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
- const dest = path.join(dir, 'paths');
- const fake = (name, body) => fs.writeFileSync(path.join(dir, name), '#!/bin/sh\n' + body, {mode:0o755});
- fake('curl', 'printf fixture > "$2"');
- fake('tar', `touch "$RUNNER_TEMP/unpacked"
-mkdir -p bin
-for tool in ffmpeg ffprobe; do
- printf '#!/bin/sh\\n[ "$1" = -version ] && [ "$BROKEN" != "%s" ]\\n' "$tool" > "bin/$tool"
- chmod +x "bin/$tool"
-done`);
- const digest = require('node:crypto').createHash('sha256').update('fixture').digest('hex');
- const run = env => spawnSync('bash',['-c', setup.run], {cwd:dir, timeout:5000, encoding:'utf8',
-  env:{...process.env, ...setup.env, RUNNER_TEMP:dir, RUNNER_OS:'Linux', RUNNER_ARCH:'X64',
-       GITHUB_PATH:dest, PATH:dir+path.delimiter+process.env.PATH, ...env}});
- assert.ok(run({SHA256:digest, RUNNER_ARCH:'ARM64'}).status > 0);
- assert.ok(run({}).status > 0);
- assert.equal(fs.existsSync(path.join(dir,'unpacked')), false);
- for (const BROKEN of ['ffmpeg','ffprobe']) assert.ok(run({SHA256:digest,BROKEN}).status > 0);
- assert.equal(fs.existsSync(dest), false);
- const ok = run({SHA256:digest});
- assert.equal(ok.status, 0, ok.stderr);
- assert.ok(fs.existsSync(path.join(fs.readFileSync(dest,'utf8').trim(),'ffprobe')));
+ assert.equal(setup.uses, 'UpIceLabs/ci-workflows/ffmpeg@2787a9e76ad5473c90ee0960bdc6f32861745b0e');
+ for (const [os, arch, expected] of [['Linux','X64',0],['Linux','ARM64',1],['macOS','X64',1]]) {
+  const result = spawnSync('bash', ['-c', guard.run], {
+   timeout:5000, encoding:'utf8', env:{...process.env, RUNNER_OS:os, RUNNER_ARCH:arch},
+  });
+  assert.equal(result.status, expected, result.stderr);
+ }
 });

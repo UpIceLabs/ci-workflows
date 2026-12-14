@@ -17,26 +17,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - name: Install verified media tools
+      - name: Check media runner
         if: inputs.require-ffmpeg
         shell: bash
-        env:
-          SHA256: 41e9c565594c390622cf968d82fa4135d9e9a11d06c1515644288cbc844e3380
-          ARCHIVE: ffmpeg-n8.1.3-27-g8dca1586f4-linux64-gpl-8.1.tar.xz
         run: |
           set -euo pipefail
           if [[ "$RUNNER_OS/$RUNNER_ARCH" != Linux/X64 ]]; then
             echo "::error::Media tools require a Linux x64 runner"
             exit 1
           fi
-          cd "$(mktemp -d "$RUNNER_TEMP/media.XXXXXXXX")"
-          curl --output tools.tar.xz -fsSL --proto '=https' --retry 3 --max-time 120 \
-            "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/$ARCHIVE"
-          echo "$SHA256  tools.tar.xz" | sha256sum -c -
-          tar -xJf tools.tar.xz --strip-components=1
-          ./bin/ffmpeg -version
-          ./bin/ffprobe -version
-          echo "$PWD/bin" >> "$GITHUB_PATH"
+      - name: Install verified media tools
+        if: inputs.require-ffmpeg
+        uses: UpIceLabs/ci-workflows/ffmpeg@2787a9e76ad5473c90ee0960bdc6f32861745b0e
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/registry/cache

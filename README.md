@@ -40,8 +40,8 @@ Reusable workflows:
   need a separate check. Only registry archives are cached by OS, architecture
   and lockfile hash. Inputs also include `runs-on` and `timeout-minutes`
   (default 15). For media tests on Linux x64, set `require-ffmpeg: true`.
-  This verifies a pinned BtbN FFmpeg 8.1 archive against SHA-256 and checks
-  both ffmpeg and ffprobe before running tests. Other platforms fail when
+  The pinned [FFmpeg action](#verified-ffmpeg) checks the archive digest,
+  ffmpeg, ffprobe and real H.264/AAC output before tests. Other platforms fail when
   this option is enabled. By default no media tools are downloaded.
 - `node-gates.yml`: Node 24, pnpm frozen-lockfile install, lint, typecheck, test, build.
   Defaults to pnpm 10.34.10; set `pnpm-version` to match the project pin.
