@@ -273,3 +273,38 @@ test('Rust workflow runs locked tests and rejects failures, empty and ignored su
  fs.unlinkSync(path.join(dir,'Cargo.lock'));
  assert.ok(run().status > 0);
 });
+
+test('Rust media setup verifies the archive and both tools before exporting PATH', t => {
+ const workflow = read('.github/workflows/rust-gates.yml');
+ assert.deepEqual(workflow.on.workflow_call.inputs['require-ffmpeg'], {type:'boolean', default:false});
+ assert.equal(read('.github/workflows/ci.yml').jobs['rust-smoke'].with['require-ffmpeg'], true);
+ const steps = workflow.jobs.gates.steps;
+ const setup = steps.find(s => s.name === 'Install verified media tools');
+ assert.equal(setup.if, 'inputs.require-ffmpeg');
+ assert.equal(setup['continue-on-error'], undefined);
+ assert.ok(steps.indexOf(setup) < steps.indexOf(steps.find(s => s.name === 'Test locked workspace')));
+ assert.match(setup.env.SHA256, /^[a-f0-9]{64}$/);
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media gate-'));
+ t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+ const dest = path.join(dir, 'paths');
+ const fake = (name, body) => fs.writeFileSync(path.join(dir, name), '#!/bin/sh\n' + body, {mode:0o755});
+ fake('curl', 'printf fixture > "$2"');
+ fake('tar', `touch "$RUNNER_TEMP/unpacked"
+mkdir -p bin
+for tool in ffmpeg ffprobe; do
+ printf '#!/bin/sh\\n[ "$1" = -version ] && [ "$BROKEN" != "%s" ]\\n' "$tool" > "bin/$tool"
+ chmod +x "bin/$tool"
+done`);
+ const digest = require('node:crypto').createHash('sha256').update('fixture').digest('hex');
+ const run = env => spawnSync('bash',['-c', setup.run], {cwd:dir, timeout:5000, encoding:'utf8',
+  env:{...process.env, ...setup.env, RUNNER_TEMP:dir, RUNNER_OS:'Linux', RUNNER_ARCH:'X64',
+       GITHUB_PATH:dest, PATH:dir+path.delimiter+process.env.PATH, ...env}});
+ assert.ok(run({SHA256:digest, RUNNER_ARCH:'ARM64'}).status > 0);
+ assert.ok(run({}).status > 0);
+ assert.equal(fs.existsSync(path.join(dir,'unpacked')), false);
+ for (const BROKEN of ['ffmpeg','ffprobe']) assert.ok(run({SHA256:digest,BROKEN}).status > 0);
+ assert.equal(fs.existsSync(dest), false);
+ const ok = run({SHA256:digest});
+ assert.equal(ok.status, 0, ok.stderr);
+ assert.ok(fs.existsSync(path.join(fs.readFileSync(dest,'utf8').trim(),'ffprobe')));
+});
