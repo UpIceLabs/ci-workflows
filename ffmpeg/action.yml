@@ -1,0 +1,8 @@
+name: Verified FFmpeg
+description: Install pinned Linux FFmpeg and ffprobe with an H.264 and AAC smoke test
+runs:
+  using: composite
+  steps:
+    - name: Verify and install media tools
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/install.sh"

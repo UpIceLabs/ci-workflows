@@ -200,3 +200,12 @@ before claiming fork integration is verified.
 
 MIT; see LICENSE. Dependencies retain their own licenses. The package.json
 `private` flag prevents accidental npm publication; it does not restrict GitHub use.
+
+## Verified FFmpeg
+
+Add `uses: UpIceLabs/ci-workflows/ffmpeg@<full commit SHA>` before a step
+that needs media tools on Linux x64 or arm64. The action requires Bash,
+curl, sha256sum and tar with xz support. It checks the architecture-specific
+BtbN 8.1 archive digest before extraction, encodes a short clip and verifies
+H.264 and AAC streams with ffprobe before exposing both binaries on PATH.
+It does not require elevated privileges or change the system installation.
