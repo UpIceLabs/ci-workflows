@@ -339,6 +339,6 @@ opt-level = 2
   assert.match(job.stdout,/test result: ok\. 1 passed/);
  }
  const failed=run('true','2');
- assert.ok(failed.status>0);
+ assert.equal(failed.status,101,failed.stdout+failed.stderr);
  assert.match(failed.stdout,/test result: FAILED/);
 });
