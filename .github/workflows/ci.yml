@@ -18,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -39,6 +40,11 @@ jobs:
             [[ "$(command -v "$tool")" == "$RUNNER_TEMP"/ffmpeg.*/bin/"$tool" ]]
             "$tool" -version
           done
+      - name: Stage desktop fixture at workspace root
+        run: |
+          test ! -e Cargo.toml && test ! -e Cargo.lock && test ! -e src || exit 1
+          cp -R tests/fixtures/rust/{Cargo.toml,Cargo.lock,src} .
+      - uses: ./rust-desktop
   npm-smoke:
     uses: ./.github/workflows/node-gates.yml
     with:
