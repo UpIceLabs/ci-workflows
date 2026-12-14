@@ -3,6 +3,7 @@ on:
   workflow_call:
     inputs:
       node-version: {type: string, default: "24"}
+      use-npm: {type: boolean, default: false}
       pnpm-version: {type: string, default: "10.34.10"}
       working-directory: {type: string, default: "."}
       run-lint: {type: boolean, default: true}
@@ -20,15 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: {version: "${{ inputs.pnpm-version }}", package_json_file: "${{ inputs.working-directory }}/package.json"}
+      - {if: "${{ !inputs.use-npm }}", uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115, with: {version: "${{ inputs.pnpm-version }}", package_json_file: "${{ inputs.working-directory }}/package.json"}} # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: {node-version: "${{ inputs.node-version }}", cache: pnpm, cache-dependency-path: "${{ inputs.working-directory }}/pnpm-lock.yaml"}
+        with: {node-version: "${{ inputs.node-version }}", cache: "${{ inputs.use-npm && 'npm' || 'pnpm' }}", cache-dependency-path: "${{ inputs.working-directory }}/${{ inputs.use-npm && 'package-lock.json' || 'pnpm-lock.yaml' }}"}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: inputs.run-build
-        with: {path: "${{ inputs.working-directory }}/.next/cache", key: "next-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory)) }}-${{ github.sha }}", restore-keys: "next-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory)) }}-"}
-      - run: pnpm install --frozen-lockfile
-      - {name: Lint, if: "${{ inputs.run-lint }}", run: pnpm run lint}
-      - {name: Typecheck, if: "${{ inputs.run-typecheck }}", run: pnpm run typecheck}
-      - {name: Test, if: "${{ inputs.run-tests }}", run: pnpm test}
-      - {name: Build, if: "${{ inputs.run-build }}", run: pnpm run build}
+        with: {path: "${{ inputs.working-directory }}/.next/cache", key: "next-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/{1}', inputs.working-directory, inputs.use-npm && 'package-lock.json' || 'pnpm-lock.yaml')) }}-${{ github.sha }}", restore-keys: "next-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/{1}', inputs.working-directory, inputs.use-npm && 'package-lock.json' || 'pnpm-lock.yaml')) }}-"}
+      - run: "${{ inputs.use-npm && 'npm ci' || 'pnpm install --frozen-lockfile' }}"
+      - {name: Lint, if: "${{ inputs.run-lint }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} run lint"}
+      - {name: Typecheck, if: "${{ inputs.run-typecheck }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} run typecheck"}
+      - {name: Test, if: "${{ inputs.run-tests }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} test"}
+      - {name: Build, if: "${{ inputs.run-build }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} run build"}

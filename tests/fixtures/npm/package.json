@@ -1,0 +1,10 @@
+{
+  "name": "npm-smoke-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "lint": "node --check ../node/smoke.test.cjs",
+    "test": "node --test ../node/smoke.test.cjs",
+    "build": "node --check ../node/smoke.test.cjs"
+  }
+}

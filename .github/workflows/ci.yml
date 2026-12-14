@@ -30,6 +30,12 @@ jobs:
       - run: npm test --prefix reachability
       - run: node --test tests/*.test.cjs
       - uses: ./reachability
+  npm-smoke:
+    uses: ./.github/workflows/node-gates.yml
+    with:
+      working-directory: tests/fixtures/npm
+      use-npm: true
+      run-typecheck: false
   node-smoke:
     uses: ./.github/workflows/node-gates.yml
     with:
