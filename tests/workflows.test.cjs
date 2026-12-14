@@ -162,6 +162,29 @@ test('PR-card checks out the default branch tool while preserving the exact PR h
  assert.deepEqual(writers, ['pr-card.yml']);
 });
 
+test('npm fixture requires a valid lock and enabled scripts', () => {
+ const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'npm-gates-'));
+ const run = (...args) => {
+  const result = spawnSync('npm', args, {cwd, encoding:'utf8', env:{...process.env, npm_config_offline:'true'}});
+  assert.ifError(result.error);
+  return result.status;
+ };
+ try {
+  for (const dir of ['npm','node']) fs.mkdirSync(path.join(cwd, dir));
+  for (const file of ['npm/package.json','npm/package-lock.json','node/smoke.test.cjs']) {
+   fs.copyFileSync(path.join(root, 'tests/fixtures', file), path.join(cwd, file));
+  }
+  const manifest = path.join(cwd, 'npm/package.json');
+  assert.equal(run('--prefix','npm','ci'), 0);
+  for (const script of ['lint','test','build']) assert.equal(run('--prefix','npm','run',script), 0);
+  assert.notEqual(run('--prefix','npm','run','typecheck'), 0);
+  fs.writeFileSync(manifest, JSON.stringify({...JSON.parse(fs.readFileSync(manifest)), dependencies:{missing:'1.0.0'}}));
+  assert.notEqual(run('--prefix','npm','ci'), 0);
+ } finally {
+  fs.rmSync(cwd, {recursive:true, force:true});
+ }
+});
+
 test('canonical gates fit 35 lines and keep cache/install/check contracts', () => {
  const [node, python, secret] = ['node-gates', 'python-gates', 'secret-scan'].map(name => {
   const file = `.github/workflows/${name}.yml`;
@@ -173,14 +196,27 @@ test('canonical gates fit 35 lines and keep cache/install/check contracts', () =
  const fixture = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/node/package.json'), 'utf8'));
  assert.equal(fixture.packageManager, 'pnpm@' + node.on.workflow_call.inputs['pnpm-version'].default);
  assert.equal(n.find(s => s.uses?.startsWith('pnpm/action-setup@')).with.version, '${{ inputs.pnpm-version }}');
- assert.equal(n.find(s => s.uses?.startsWith('actions/setup-node@')).with.cache, 'pnpm');
- assert.match(n.find(s => s.uses?.startsWith('actions/cache@')).with.key, /hashFiles.*pnpm-lock\.yaml.*github\.sha/);
- assert.ok(n.some(s => s.run === 'pnpm install --frozen-lockfile'));
+ const pm = "${{ inputs.use-npm && 'npm' || 'pnpm' }}";
+ const lock = "inputs.use-npm && 'package-lock.json' || 'pnpm-lock.yaml'";
+ assert.deepEqual(node.on.workflow_call.inputs['use-npm'], {type:'boolean', default:false});
+ assert.equal(n.find(s => s.uses?.startsWith('pnpm/action-setup@')).if, '${{ !inputs.use-npm }}');
+ const setup = n.find(s => s.uses?.startsWith('actions/setup-node@')).with;
+ assert.equal(setup.cache, pm);
+ assert.equal(setup['cache-dependency-path'], '${{ inputs.working-directory }}/${{ ' + lock + ' }}');
+ const cache = n.find(s => s.uses?.startsWith('actions/cache@')).with;
+ assert.ok(cache.key.endsWith('-${{ github.sha }}'));
+ assert.equal(cache.key, cache['restore-keys'] + '${{ github.sha }}');
+ assert.ok(cache.key.includes("hashFiles(format('{0}/{1}', inputs.working-directory, " + lock + "))"));
+ assert.ok(n.some(s => s.run === "${{ inputs.use-npm && 'npm ci' || 'pnpm install --frozen-lockfile' }}"));
+ const jobs = read('.github/workflows/ci.yml').jobs;
+ assert.equal(jobs['node-smoke'].with['use-npm'], undefined);
+ assert.equal(jobs['npm-smoke'].uses, './.github/workflows/node-gates.yml');
+ assert.equal(jobs['npm-smoke'].with['use-npm'], true);
  for (const [name, command, input] of [['Lint','pnpm run lint','lint'], ['Typecheck','pnpm run typecheck','typecheck'], ['Test','pnpm test','tests'], ['Build','pnpm run build','build']]) {
   const step = n.find(s => s.name === name);
   assert.equal(node.on.workflow_call.inputs[`run-${input}`].default, true);
   assert.equal(step.if, '${{ inputs.run-' + input + ' }}');
-  assert.equal(step.run, command);
+  assert.equal(step.run, command.replace(/^pnpm/, () => pm));
  }
  const p = python.jobs.gates.steps;
  const uv = p.find(s => s.uses?.startsWith('astral-sh/setup-uv@'));
