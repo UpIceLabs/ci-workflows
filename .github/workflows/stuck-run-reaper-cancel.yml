@@ -88,10 +88,14 @@ jobs:
             echo "| run | workflow | status | age (min) | action |"
             echo "|---|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
+          # Receipt inputs (BEN-17832): per-status scanned counts and one row per stuck run.
+          : > "$RUNNER_TEMP/reaper-scan.tsv"
+          : > "$RUNNER_TEMP/reaper-rows.tsv"
           for status in queued in_progress; do
             # queued: age since createdAt. in_progress: age since startedAt
             # (run_started_at), which resets on re-run; createdAt does not.
             if [ "$status" = "queued" ]; then field=createdAt; max=$QUEUED_MAX; else field=startedAt; max=$RUNNING_MAX; fi
+            printf '%s\t%s\n' "$status" "$(gh run list -R "$REPO" --status "$status" --limit 500 --json databaseId --jq length)" >> "$RUNNER_TEMP/reaper-scan.tsv"
             gh run list -R "$REPO" --status "$status" --limit 500 \
               --json databaseId,createdAt,startedAt,workflowName \
               --jq ".[] | select(.databaseId != ${SELF_RUN_ID}) | select(.workflowName as \$n | any((env.EXCLUDE_JSON | fromjson)[]; . == \$n) | not) | select(.${field} != null and .${field} != \"\") | select((now - (.${field} | fromdateiso8601)) > (${max} * 60)) | \"\(.databaseId)\t\(.workflowName)\t\(((now - (.${field} | fromdateiso8601)) / 60) | floor)\"" \
@@ -101,6 +105,39 @@ jobs:
                   if gh run cancel -R "$REPO" "$id"; then action="cancelled"; else action="cancel failed"; fi
                 fi
                 echo "::warning::stuck run $id ($name, $status, ${age} min): $action"
+                printf '%s\t%s\n' "$id" "$action" >> "$RUNNER_TEMP/reaper-rows.tsv"
                 echo "| $id | $name | $status | $age | $action |" >> "$GITHUB_STEP_SUMMARY"
               done
           done
+      # Receipt (BEN-17832). Emitted only after the scan above completed, so its
+      # presence and age are what the fleet audit reads as proof the reaper ran.
+      - name: Write receipt
+        env:
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          QUEUED_MAX: ${{ inputs.queued-max-minutes }}
+          RUNNING_MAX: ${{ inputs.in-progress-max-minutes }}
+          CANCEL: "true"
+        run: |
+          set -euo pipefail
+          mode=dry-run; [ "$CANCEL" = "true" ] && mode=cancel
+          scanned=$(jq -Rn '{queued: 0, in_progress: 0} + ([inputs | split("\t") | {(.[0]): (.[1] | tonumber)}] | add // {})' < "$RUNNER_TEMP/reaper-scan.tsv")
+          jq -n --arg repo "$REPO" --arg run_id "$RUN_ID" --arg attempt "$RUN_ATTEMPT" --arg mode "$mode" \
+            --argjson scanned "$scanned" --argjson queued_max "$QUEUED_MAX" --argjson running_max "$RUNNING_MAX" \
+            --rawfile rows "$RUNNER_TEMP/reaper-rows.tsv" \
+            '($rows | split("\n") | map(select(length > 0) | split("\t"))) as $r
+             | {schema: "stuck-run-reaper-receipt/v1", repo: $repo, run_id: ($run_id | tonumber), run_attempt: ($attempt | tonumber),
+                at: (now | todate), mode: $mode, scanned: $scanned,
+                thresholds: {queued_max_minutes: $queued_max, in_progress_max_minutes: $running_max},
+                stuck: ($r | length), cancelled: ($r | map(select(.[1] == "cancelled")) | length),
+                cancel_failed: ($r | map(select(.[1] == "cancel failed")) | length)}' \
+            > "$RUNNER_TEMP/stuck-run-reaper-receipt.json"
+          cat "$RUNNER_TEMP/stuck-run-reaper-receipt.json"
+      - name: Upload receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: stuck-run-reaper-receipt
+          path: ${{ runner.temp }}/stuck-run-reaper-receipt.json
+          retention-days: 2
+          if-no-files-found: error

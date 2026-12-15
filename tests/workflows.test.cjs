@@ -342,3 +342,45 @@ opt-level = 2
  assert.equal(failed.status,101,failed.stdout+failed.stderr);
  assert.match(failed.stdout,/test result: FAILED/);
 });
+test('stuck-run-reaper emits a receipt after a completed scan, in both modes', () => {
+ for (const [file, jobName, cancel] of [['stuck-run-reaper.yml', 'report', 'false'], ['stuck-run-reaper-cancel.yml', 'cancel', 'true']]) {
+  const steps = read(`.github/workflows/${file}`).jobs[jobName].steps;
+  assert.deepEqual(steps.map(s => s.name).slice(1), ['Write receipt', 'Upload receipt']);
+  assert.equal(steps[1].env.CANCEL, cancel);
+  assert.equal(steps[1].if, undefined, 'a failed scan must not leave a receipt');
+  assert.match(steps[2].uses, /^actions\/upload-artifact@[a-f0-9]{40}/);
+  assert.equal(steps[2].with.name, 'stuck-run-reaper-receipt');
+  assert.equal(steps[2].with['if-no-files-found'], 'error');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'reaper-'));
+  const bin = path.join(temp, 'bin'); fs.mkdirSync(bin);
+  const iso = d => d.toISOString().replace(/\.\d+Z$/, 'Z');
+  const old = iso(new Date(Date.now() - 6 * 3600e3));
+  const fresh = iso(new Date());
+  const runs = {
+   queued: [{databaseId: 1, createdAt: old, startedAt: old, workflowName: 'ci'}, {databaseId: 2, createdAt: fresh, startedAt: fresh, workflowName: 'ci'}, {databaseId: 99, createdAt: old, startedAt: old, workflowName: 'self'}],
+   in_progress: [],
+  };
+  for (const [k, v] of Object.entries(runs)) fs.writeFileSync(path.join(temp, `${k}.json`), JSON.stringify(v));
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/bash
+status=""; jq_expr=""
+while [ $# -gt 0 ]; do case "$1" in --status) status=$2; shift;; --jq) jq_expr=$2; shift;; esac; shift; done
+if [ -n "$jq_expr" ]; then jq -r "$jq_expr" < "${temp}/$status.json"; else exit 0; fi
+`, {mode: 0o755});
+  const env = {...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: path.join(temp, 'summary.md'),
+   GH_TOKEN: 'x', REPO: 'Org/repo', SELF_RUN_ID: '99', QUEUED_MAX: '120', RUNNING_MAX: '180', EXCLUDE_RAW: '', RUN_ID: '99', RUN_ATTEMPT: '1', CANCEL: cancel};
+  for (const step of steps.slice(0, 2)) {
+   const out = spawnSync('bash', ['-c', step.run], {env: {...env, CANCEL: step.env.CANCEL}, encoding: 'utf8'});
+   assert.equal(out.status, 0, out.stderr);
+  }
+  const receipt = JSON.parse(fs.readFileSync(path.join(temp, 'stuck-run-reaper-receipt.json'), 'utf8'));
+  assert.equal(receipt.schema, 'stuck-run-reaper-receipt/v1');
+  assert.equal(receipt.repo, 'Org/repo');
+  assert.equal(receipt.run_id, 99);
+  assert.equal(receipt.mode, cancel === 'true' ? 'cancel' : 'dry-run');
+  assert.deepEqual(receipt.scanned, {queued: 3, in_progress: 0});
+  assert.equal(receipt.stuck, 1);
+  assert.equal(receipt.cancelled, cancel === 'true' ? 1 : 0);
+  assert.deepEqual(receipt.thresholds, {queued_max_minutes: 120, in_progress_max_minutes: 180});
+  assert.ok(Math.abs(Date.parse(receipt.at) - Date.now()) < 60e3);
+ }
+});

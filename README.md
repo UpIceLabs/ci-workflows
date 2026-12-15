@@ -73,6 +73,11 @@ Reusable workflows:
   self-hosted runner such as `'["self-hosted","auditor"]'`; deliberately not
   `CI_RUNNER`, so the reaper does not queue behind the runs it reaps),
   `timeout-minutes` (default 5).
+  After a completed scan both upload a 2-day artifact `stuck-run-reaper-receipt`
+  (`stuck-run-reaper-receipt/v1` JSON: repo, run id, UTC time, mode, scanned counts
+  per status, stuck, cancelled, cancel_failed, thresholds). A failed scan leaves no
+  receipt. The fleet guard audit in claude-config reads its age as proof the reaper
+  ran; callers pinned to a commit before the receipt emit none.
 
 ### Migration to canonical gates
 
