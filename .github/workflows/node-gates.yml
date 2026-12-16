@@ -31,5 +31,5 @@ jobs:
       - run: "${{ inputs.use-npm && 'npm ci' || 'pnpm install --frozen-lockfile' }}"
       - {name: Lint, if: "${{ inputs.run-lint }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} run lint"}
       - {name: Typecheck, if: "${{ inputs.run-typecheck }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} run typecheck"}
-      - {name: Test, if: "${{ inputs.run-tests }}", uses: UpIceLabs/ci-workflows/test-scope@0519f2872f3f137f6c984b31368423212c74d96f, with: {kind: node, scope: "${{ inputs.test-scope }}", working-directory: "${{ inputs.working-directory }}", full-command: "${{ inputs.use-npm && 'npm' || 'pnpm' }} test", exec-prefix: "${{ inputs.use-npm && 'npx --no-install' || 'pnpm exec' }}"}}
+      - {name: Test, if: "${{ inputs.run-tests }}", uses: UpIceLabs/ci-workflows/test-scope@a0f3ec6c270a57c9a4a34653538392b117b55076, with: {kind: node, scope: "${{ inputs.test-scope }}", working-directory: "${{ inputs.working-directory }}", full-command: "${{ inputs.use-npm && 'npm' || 'pnpm' }} test", exec-prefix: "${{ inputs.use-npm && 'npx --no-install' || 'pnpm exec' }}"}}
       - {name: Build, if: "${{ inputs.run-build }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} run build"}

@@ -32,4 +32,4 @@ jobs:
             uv pip install ruff==0.14.1 pytest==8.4.2
           fi
       - {name: Lint (ruff), if: "${{ inputs.run-lint }}", run: ruff check .}
-      - {name: Test (pytest), if: "${{ inputs.run-tests }}", uses: UpIceLabs/ci-workflows/test-scope@0519f2872f3f137f6c984b31368423212c74d96f, with: {kind: python, scope: "${{ inputs.test-scope }}", working-directory: "${{ inputs.working-directory }}", full-command: python -m pytest -q}}
+      - {name: Test (pytest), if: "${{ inputs.run-tests }}", uses: UpIceLabs/ci-workflows/test-scope@a0f3ec6c270a57c9a4a34653538392b117b55076, with: {kind: python, scope: "${{ inputs.test-scope }}", working-directory: "${{ inputs.working-directory }}", full-command: python -m pytest -q}}
