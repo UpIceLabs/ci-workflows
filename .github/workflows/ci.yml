@@ -82,3 +82,13 @@ jobs:
       working-directory: tests/fixtures/rust
       unoptimized-test-dependencies: true
       require-ffmpeg: true
+  rust-scope-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - id: scope
+        uses: ./test-scope
+        with: {kind: rust, working-directory: tests/fixtures/rust, full-command: cargo test --workspace --locked --color never}
+      - run: echo "effective=${{ steps.scope.outputs.effective }} packages=${{ steps.scope.outputs.packages }}"
