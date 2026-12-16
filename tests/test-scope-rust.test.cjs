@@ -36,7 +36,8 @@ function fixture(t, change, {root = '', seed = WORKSPACE} = {}) {
  const origin = path.join(base, 'origin'); fs.mkdirSync(origin);
  git(origin, 'init', '-q', '-b', 'main', '--template=');
  const write = (dir, files) => { for (const [n, body] of Object.entries(files)) {
-  const p = path.join(dir, root, n); fs.mkdirSync(path.dirname(p), {recursive:true}); fs.writeFileSync(p, body);
+  const p = path.join(dir, root, n); fs.mkdirSync(path.dirname(p), {recursive:true});
+  if (body?.symlink) { fs.rmSync(p, {force:true}); fs.symlinkSync(body.symlink, p); } else fs.writeFileSync(p, body);
  } };
  write(origin, {...seed, 'README.md': 'base\n'});
  git(origin, 'add', '.'); git(origin, 'commit', '-qm', 'base');
@@ -234,25 +235,59 @@ test('rust: a renamed path dependency still links by directory and narrows', t =
  const out = select(fixture(t, {'core/src/lib.rs': '//\n'}, {seed}));
  assert.equal(out.effective, 'changed', out.log); assert.deepEqual(out.selected, ['app', 'core', 'mid', 'tester']);
 });
-// A .rs file pulled into another crate by include! or #[path] is that crate's code too.
-const CROSS = [
- ['include! of a sibling crate file', 'include!("../../standalone/src/lib.rs");\n', 'cross-crate-source-include'],
- ['#[path] module from a sibling crate', '#[path = "../../standalone/src/lib.rs"]\nmod shared;\n', 'cross-crate-source-include'],
- ['CARGO_MANIFEST_DIR concat into a sibling', 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../standalone/src/lib.rs"));\n', 'cross-crate-source-include'],
- ['an include whose path is computed', 'macro_rules! p { () => { "x.rs" } }\ninclude!(p!());\n', 'unresolved-source-include'],
+// Any unselected crate that could read code outside its own folder forces the full suite (review cw25b A-D).
+// app is never selected below: the change is in standalone, which nothing depends on.
+const Y = {'standalone/src/f.rs': 'pub fn f() {}\n', 'standalone/src/g.rs': '\n', 'standalone/src/util/mod.rs': 'pub mod helpers;\n',
+ 'standalone/src/util/helpers.rs': '\n'};
+const OUTSIDE = [
+ ['H1 #[path] to a sibling module whose child changed', '#[path = "../../standalone/src/util/mod.rs"]\nmod util;\n', 'standalone/src/util/helpers.rs', 'source-include-outside-crate'],
+ ['H2 include chain whose second hop changed', 'include!("../../standalone/src/f.rs");\n', 'standalone/src/g.rs', 'source-include-outside-crate'],
+ ['H5 #[path] inside an inline module', 'mod outer {\n    #[path = "../../../standalone/src/f.rs"]\n    mod f;\n}\n', 'standalone/src/f.rs', 'source-include-outside-crate'],
+ ['C1 path in cfg_attr', '#[cfg_attr(unix, path = "../../standalone/src/f.rs")]\nmod f;\n', 'standalone/src/f.rs', 'source-include-outside-crate'],
+ ['C2a include! with brace delimiters', 'include!{"../../standalone/src/f.rs"}\n', 'standalone/src/f.rs', 'source-include-outside-crate'],
+ ['include_str! of a sibling .rs file', 'const S: &str = include_str!("../../standalone/src/f.rs");\n', 'standalone/src/f.rs', 'source-include-outside-crate'],
+ ['an include whose path is computed', 'macro_rules! p { () => { "x.rs" } }\ninclude!(p!());\n', 'standalone/src/f.rs', 'unresolved-source-include'],
+ ['an OUT_DIR include (not a plain literal)', 'include!(concat!(env!("OUT_DIR"), "/b.rs"));\n', 'standalone/src/f.rs', 'unresolved-source-include'],
+ ['an include of a nested member crate file', 'include!("../inner/src/lib.rs");\n', 'standalone/src/f.rs', 'source-include-outside-crate'],
 ];
-for (const [name, body, reason] of CROSS) {
- test(`rust: ${name} falls open when the included file changes`, t => {
-  const out = select(fixture(t, {'standalone/src/lib.rs': '// changed\n'}, {seed: {...WORKSPACE, 'app/src/lib.rs': body}}));
+for (const [name, body, changedFile, reason] of OUTSIDE) {
+ test(`rust: ${name} falls open`, t => {
+  const seed = {...WORKSPACE, ...Y, 'app/src/lib.rs': body};
+  if (name.includes('nested')) {   // inner is its own member inside app's folder
+   seed['Cargo.toml'] = WORKSPACE['Cargo.toml'].replace('"standalone"]', '"standalone", "app/inner"]');
+   for (const [k, v] of Object.entries(crate('inner'))) seed[`app/${k}`] = v;
+  }
+  const out = select(fixture(t, {[changedFile]: '// changed\n'}, {seed}));
   assert.equal(out.effective, 'full', out.log); assert.equal(out.reason, reason);
  });
 }
-test('rust: includes that stay inside their crate or use OUT_DIR still narrow', t => {
- const app = 'include!("gen.rs");\n#[path = "inner/m.rs"]\nmod m;\ninclude!(concat!(env!("OUT_DIR"), "/b.rs"));\n' +
-  'const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gen.rs"));\n';
- // standalone is never selected below, so its includes are scanned and must all resolve inside it or to OUT_DIR
- const seed = {...WORKSPACE, 'app/src/gen.rs': '\n', 'standalone/src/lib.rs': app.replaceAll('/src/gen.rs', '/src/lib.rs'),
-  'standalone/src/gen.rs': '\n', 'standalone/src/inner/m.rs': '\n'};
- const out = select(fixture(t, {'app/src/gen.rs': '// changed\n'}, {seed}));
- assert.equal(out.effective, 'changed', out.log); assert.deepEqual(out.selected, ['app']);
+test('rust: H3 a symlink in an unselected crate that points into another crate falls open', t => {
+ const seed = {...WORKSPACE, ...Y, 'app/src/shared.rs': {symlink: '../../standalone/src/f.rs'}};
+ const out = select(fixture(t, {'standalone/src/f.rs': '// changed\n'}, {seed}));
+ assert.equal(out.effective, 'full', out.log); assert.equal(out.reason, 'symlink-outside-crate');
+});
+test('rust: C4 a path dependency on a non-member falls open', t => {
+ const seed = {'Cargo.toml': '[package]\nname = "rootpkg"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n[workspace]\nmembers = ["core"]\nexclude = ["vendor/helper"]\n',
+  'src/lib.rs': '\n', ...crate('core', {helper: '../vendor/helper'})};
+ for (const [k, v] of Object.entries(crate('helper'))) seed[`vendor/${k}`] = v;
+ const out = select(fixture(t, {'vendor/helper/src/lib.rs': '// changed\n'}, {seed}));
+ assert.equal(out.effective, 'full', out.log); assert.equal(out.reason, 'path-dependency-on-non-member');
+});
+test('rust: plain changes and includes that stay inside their own crate still narrow', t => {
+ // standalone is never selected, so its includes are scanned; each is a plain literal inside standalone
+ const body = 'include!("gen.rs");\n#[path = "inner/m.rs"]\nmod m;\nconst _: &str = include_str!(r"gen.rs");\n#[cfg_attr(unix, path = "inner/m.rs")]\nmod n;\n';
+ const seed = {...WORKSPACE, 'standalone/src/lib.rs': body, 'standalone/src/gen.rs': '\n', 'standalone/src/inner/m.rs': '\n',
+  'standalone/src/link.rs': {symlink: 'gen.rs'}};
+ let out = select(fixture(t, {'core/src/lib.rs': '// changed\n'}, {seed}));
+ assert.equal(out.effective, 'changed', out.log); assert.deepEqual(out.selected, ['app', 'core', 'mid', 'tester']);
+ out = select(fixture(t, {'standalone/src/gen.rs': '// changed\n'}, {seed}));
+ assert.equal(out.effective, 'changed', out.log); assert.deepEqual(out.selected, ['standalone']);
+});
+
+test('rust: a nested member\'s own includes are judged against its folder, not its parent\'s', t => {
+ const seed = {...WORKSPACE, 'Cargo.toml': WORKSPACE['Cargo.toml'].replace('"standalone"]', '"standalone", "app/inner"]')};
+ for (const [k, v] of Object.entries(crate('inner'))) seed[`app/${k}`] = v;
+ seed['app/inner/src/lib.rs'] = 'include!("x.rs");\n'; seed['app/inner/src/x.rs'] = '\n';
+ const out = select(fixture(t, {'standalone/src/lib.rs': '// changed\n'}, {seed}));
+ assert.equal(out.effective, 'changed', out.log); assert.deepEqual(out.selected, ['standalone']);
 });

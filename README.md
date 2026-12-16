@@ -92,14 +92,19 @@ depends on those (directly or not, through normal, dev or build dependencies) an
 changed; when any changed file is not a `.rs` file (any crate may read a fixture or data file through
 `include_str!` or at run time); when a selected package is a proc-macro crate; when a changed `.rs` file
 belongs to no workspace package; when a dependency without a path names a workspace member (`[patch]`
-or `[replace]` hides the link); when a crate outside the selection pulls a changed `.rs` file in with
-`include!` or `#[path]`, or has an `include!`/`#[path]` whose path is neither a literal, a
-`CARGO_MANIFEST_DIR` concat nor an `OUT_DIR` concat; when `cargo metadata` fails; or when `python3` is
-missing. The receipt reason names the case. Two differences from the full run remain. `cargo test -p`
-unifies features only across the selected packages, so a narrowed run can build a crate with fewer
-features than `--workspace` does; a failure that needs another crate's feature shows up on the full
-run of the merge queue or push. A test that opens another crate's `.rs` file at run time is not
-detected. `changed-command` replaces the default selection
+or `[replace]` hides the link); when any path dependency points at a crate that is not a workspace
+member; when `cargo metadata` fails; or when `python3` is missing. It also falls open when any crate
+outside the selection could compile or read code outside its own folder, whether or not that code
+changed: an `include`-named macro (`include!`, `include_str!`, `include_bytes!`, `include_dir!`, any
+delimiter) or a `path =` anywhere in an attribute (`#[path]`, `#[cfg_attr(..., path = ...)]`) whose
+argument is not a plain string literal resolving, from the file's own directory, inside that crate's
+folder; or a symlink inside the crate that points out of it. Only plain literals are accepted and module trees
+or include chains are not modelled, so `concat!(env!("OUT_DIR"), ...)` and `CARGO_MANIFEST_DIR` includes also fall open. The receipt
+reason names the case. Differences from the full run that remain: `cargo test -p` unifies features only
+across the selected packages, so a narrowed run can build a crate with fewer features than
+`--workspace` does; and code read without an include macro or attribute, such as a test that opens
+another crate's `.rs` file at run time, a proc macro that reads files (`rust-embed`'s `#[folder]`), or a
+build script reading another crate's sources, is not detected. `changed-command` replaces the default selection
 (the newline-separated file list path is in `$CHANGED_FILES`, the NUL-separated one in `$CHANGED_FILES_Z`, the selected rust package names one per line in `$RUST_PACKAGES`; a file name containing a newline falls open to the full command). It always writes and uploads `test-scope-receipt-*`
 (`test-scope-receipt/v1`: event, requested, effective, reason, changed file count, outcome); the
 upload cannot fail the job. The reusable node and python gates call it for their test step: `test-scope` (default `auto`) sets `scope`; `full` always runs the whole suite. The reusable rust gate does not call it yet; that needs a
