@@ -70,7 +70,6 @@ const NARROW = [
  [{'mid/src/lib.rs': '// changed\n'}, ['app', 'mid']],
  [{'app/src/lib.rs': '// changed\n'}, ['app']],
  [{'standalone/src/lib.rs': '// changed\n'}, ['standalone']],
- [{'standalone/tests/data/input.txt': 'fixture\n'}, ['standalone']],            // non-Rust file owned by a package
  [{'standalone/src/lib.rs': '//\n', 'app/src/lib.rs': '//\n'}, ['app', 'standalone']],
 ];
 for (const [change, want] of NARROW) {
@@ -93,7 +92,9 @@ const FALL_OPEN = [
  ['.cargo/config.toml changed', {'.cargo/config.toml': '[build]\n'}, 'toolchain-or-cargo-config-changed'],
  ['a workflow changed', {'.github/workflows/ci.yml': 'on: push\n', 'core/src/lib.rs': '//\n'}, 'shared-config-changed'],
  ['rustfmt.toml changed', {'rustfmt.toml': 'edition = "2021"\n'}, 'shared-config-changed'],
- ['a file no package owns changed', {'README.md': 'changed\n', 'core/src/lib.rs': '//\n'}, 'file-outside-workspace-packages'],
+ ['a non-Rust file changed, even inside a package', {'standalone/tests/data/input.txt': 'fixture\n'}, 'non-rust-file-changed'],
+ ['a non-Rust file no package owns changed', {'README.md': 'changed\n', 'core/src/lib.rs': '//\n'}, 'non-rust-file-changed'],
+ ['a .rs file no package owns changed', {'scripts/gen.rs': 'fn main() {}\n'}, 'file-outside-workspace-packages'],
 ];
 for (const [name, change, reason] of FALL_OPEN) {
  test(`rust: falls open to full when ${name}`, t => {
@@ -203,4 +204,55 @@ test('rust_select: duplicate or unsafe package names fall open', t => {
  assert.equal(r.status, 3); assert.equal(r.stdout.trim(), 'ambiguous-package-names');
  r = run([pkg('1', 'ok', 'a')]);
  assert.equal(r.status, 0, r.stderr); assert.equal(fs.readFileSync(path.join(dir, 'out.txt'), 'utf8'), 'ok\n');
+});
+
+// Review F1: a crate reads a sibling's fixture with include_str!; a root package owns every loose file.
+test('rust: a fixture another crate reads falls open, never credited to its owner (F1)', t => {
+ const seed = {...WORKSPACE, 'app/src/lib.rs': 'pub const X: &str = include_str!("../../standalone/fixtures/x.txt");\n', 'standalone/fixtures/x.txt': 'a\n'};
+ const out = select(fixture(t, {'standalone/fixtures/x.txt': 'b\n'}, {seed}));
+ assert.equal(out.effective, 'full', out.log); assert.equal(out.reason, 'non-rust-file-changed');
+});
+test('rust: with a root package, a loose data file still falls open (F1)', t => {
+ const seed = {'Cargo.toml': '[package]\nname = "rootpkg"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n[workspace]\nmembers = ["core"]\n',
+  'src/lib.rs': '\n', 'fixtures/x.txt': 'a\n', ...crate('core')};
+ let out = select(fixture(t, {'fixtures/x.txt': 'b\n'}, {seed}));
+ assert.equal(out.effective, 'full', out.log); assert.equal(out.reason, 'non-rust-file-changed');
+ out = select(fixture(t, {'core/src/lib.rs': '//\n'}, {seed}));
+ assert.equal(out.effective, 'changed', out.log); assert.deepEqual(out.selected, ['core']);
+});
+// Review F2: [patch] or [replace] turns a member into a path-less dependency in cargo metadata --no-deps.
+for (const [label, extra] of [['[patch.crates-io]', '[patch.crates-io]\ncore = { path = "core" }\n'], ['[replace]', '[replace]\n"core:0.1.0" = { path = "core" }\n']]) {
+ test(`rust: a path-less dependency named like a member falls open (${label}, F2)`, t => {
+  const seed = {...WORKSPACE, 'Cargo.toml': WORKSPACE['Cargo.toml'] + extra,
+   'mid/Cargo.toml': WORKSPACE['mid/Cargo.toml'].replace('core = { path = "../core" }', 'core = "0.1"')};
+  const out = select(fixture(t, {'core/src/lib.rs': '//\n'}, {seed}));
+  assert.equal(out.effective, 'full', out.log); assert.equal(out.reason, 'non-path-dependency-on-member');
+ });
+}
+test('rust: a renamed path dependency still links by directory and narrows', t => {
+ const seed = {...WORKSPACE, 'mid/Cargo.toml': WORKSPACE['mid/Cargo.toml'].replace('core = { path = "../core" }', 'kern = { package = "core", path = "../core" }')};
+ const out = select(fixture(t, {'core/src/lib.rs': '//\n'}, {seed}));
+ assert.equal(out.effective, 'changed', out.log); assert.deepEqual(out.selected, ['app', 'core', 'mid', 'tester']);
+});
+// A .rs file pulled into another crate by include! or #[path] is that crate's code too.
+const CROSS = [
+ ['include! of a sibling crate file', 'include!("../../standalone/src/lib.rs");\n', 'cross-crate-source-include'],
+ ['#[path] module from a sibling crate', '#[path = "../../standalone/src/lib.rs"]\nmod shared;\n', 'cross-crate-source-include'],
+ ['CARGO_MANIFEST_DIR concat into a sibling', 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../standalone/src/lib.rs"));\n', 'cross-crate-source-include'],
+ ['an include whose path is computed', 'macro_rules! p { () => { "x.rs" } }\ninclude!(p!());\n', 'unresolved-source-include'],
+];
+for (const [name, body, reason] of CROSS) {
+ test(`rust: ${name} falls open when the included file changes`, t => {
+  const out = select(fixture(t, {'standalone/src/lib.rs': '// changed\n'}, {seed: {...WORKSPACE, 'app/src/lib.rs': body}}));
+  assert.equal(out.effective, 'full', out.log); assert.equal(out.reason, reason);
+ });
+}
+test('rust: includes that stay inside their crate or use OUT_DIR still narrow', t => {
+ const app = 'include!("gen.rs");\n#[path = "inner/m.rs"]\nmod m;\ninclude!(concat!(env!("OUT_DIR"), "/b.rs"));\n' +
+  'const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gen.rs"));\n';
+ // standalone is never selected below, so its includes are scanned and must all resolve inside it or to OUT_DIR
+ const seed = {...WORKSPACE, 'app/src/gen.rs': '\n', 'standalone/src/lib.rs': app.replaceAll('/src/gen.rs', '/src/lib.rs'),
+  'standalone/src/gen.rs': '\n', 'standalone/src/inner/m.rs': '\n'};
+ const out = select(fixture(t, {'app/src/gen.rs': '// changed\n'}, {seed}));
+ assert.equal(out.effective, 'changed', out.log); assert.deepEqual(out.selected, ['app']);
 });

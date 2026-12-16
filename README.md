@@ -89,8 +89,17 @@ maps each changed file to the workspace package that owns it, adds every workspa
 depends on those (directly or not, through normal, dev or build dependencies) and runs
 `cargo test --locked -p ...` for that set. Rust falls open to the full command when any
 `Cargo.toml` or `Cargo.lock`, any `build.rs`, a `rust-toolchain` file or anything under `.cargo/`
-changed, when a selected package is a proc-macro crate, when a changed file belongs to no workspace
-package, when `cargo metadata` fails, or when `python3` is missing; the receipt reason names the case. `changed-command` replaces the default selection
+changed; when any changed file is not a `.rs` file (any crate may read a fixture or data file through
+`include_str!` or at run time); when a selected package is a proc-macro crate; when a changed `.rs` file
+belongs to no workspace package; when a dependency without a path names a workspace member (`[patch]`
+or `[replace]` hides the link); when a crate outside the selection pulls a changed `.rs` file in with
+`include!` or `#[path]`, or has an `include!`/`#[path]` whose path is neither a literal, a
+`CARGO_MANIFEST_DIR` concat nor an `OUT_DIR` concat; when `cargo metadata` fails; or when `python3` is
+missing. The receipt reason names the case. Two differences from the full run remain. `cargo test -p`
+unifies features only across the selected packages, so a narrowed run can build a crate with fewer
+features than `--workspace` does; a failure that needs another crate's feature shows up on the full
+run of the merge queue or push. A test that opens another crate's `.rs` file at run time is not
+detected. `changed-command` replaces the default selection
 (the newline-separated file list path is in `$CHANGED_FILES`, the NUL-separated one in `$CHANGED_FILES_Z`, the selected rust package names one per line in `$RUST_PACKAGES`; a file name containing a newline falls open to the full command). It always writes and uploads `test-scope-receipt-*`
 (`test-scope-receipt/v1`: event, requested, effective, reason, changed file count, outcome); the
 upload cannot fail the job. The reusable node and python gates call it for their test step: `test-scope` (default `auto`) sets `scope`; `full` always runs the whole suite. The reusable rust gate does not call it yet; that needs a
