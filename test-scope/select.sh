@@ -9,8 +9,8 @@ case "$SCOPE" in
   *) want=full; reason="unknown-test-scope" ;;
 esac
 case "$KIND" in
-  node) shared='(^|/)(package(-lock)?\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig[^/]*\.json|(jest|vitest|vite)\.config\.[a-z]+|\.nvmrc)$|^\.github/' ;;
-  python) shared='(^|/)(requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|tox\.ini|pytest\.ini|conftest\.py|uv\.lock|poetry\.lock|Pipfile(\.lock)?)$|^\.github/' ;;
+  node) shared='(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|bun\.lockb?|\.npmrc|\.yarnrc(\.yml)?|tsconfig[^/]*\.json|(jest|vitest|vite)\.config\.[a-z]+|\.nvmrc)$|^\.github/' ;;
+  python) shared='(^|/)(requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|tox\.ini|pytest\.ini|conftest\.py|uv\.lock|poetry\.lock|Pipfile(\.lock)?|constraints[^/]*\.txt|\.python-version)$|^\.github/' ;;
   *) want=full; reason="unknown-kind"; shared='^$' ;;
 esac
 if [ "$want" = "changed" ]; then

@@ -79,6 +79,29 @@ test('an empty diff falls open to full', t => {
  const out = select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:head}, f);
  assert.equal(out.effective, 'full'); assert.equal(out.reason, 'empty-diff');
 });
+const SHARED = {
+ node: ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+  'bun.lock', 'bun.lockb', '.npmrc', '.yarnrc', '.yarnrc.yml', 'tsconfig.json', 'tsconfig.base.json', 'jest.config.js',
+  'vitest.config.ts', 'vite.config.ts', '.nvmrc', 'ui/package.json', 'ui/yarn.lock'],
+ python: ['requirements.txt', 'requirements-dev.txt', 'constraints.txt', 'pyproject.toml', 'setup.py', 'setup.cfg', 'tox.ini',
+  'pytest.ini', 'conftest.py', 'tests/conftest.py', 'uv.lock', 'poetry.lock', 'Pipfile', 'Pipfile.lock', '.python-version',
+  'svc/pyproject.toml', 'svc/poetry.lock'],
+};
+for (const [kind, files] of Object.entries(SHARED)) {
+ for (const file of files) {
+  test(`${kind}: a change to ${file} runs the full suite`, t => {
+   const f = fixture(t, {[kind === 'node' ? 'a.js' : 'b.py']: 'y\n', [file]: 'x\n'});
+   const out = select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
+   assert.equal(out.effective, 'full', file); assert.equal(out.reason, 'shared-config-changed');
+  });
+ }
+}
+test('source files that only resemble lockfiles still narrow', t => {
+ for (const [kind, file] of [['node', 'src/yarn.lock.ts'], ['node', 'lib/bun.lockfile.js'], ['python', 'pkg/poetry_lock.py'], ['python', 'pkg/requirements.py']]) {
+  const f = fixture(t, {[file]: 'y\n'});
+  assert.equal(select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f).effective, 'changed', file);
+ }
+});
 test('an unknown kind runs the full suite', t => {
  const f = fixture(t, {'a.py': 'y\n'});
  assert.equal(select('ruby', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f).effective, 'full');
