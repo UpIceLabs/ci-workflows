@@ -342,3 +342,14 @@ opt-level = 2
  assert.equal(failed.status,101,failed.stdout+failed.stderr);
  assert.match(failed.stdout,/test result: FAILED/);
 });
+
+test('lease action passes inputs through env, never into the script text, and has both modes', () => {
+ const action = read('lease/action.yml');
+ const step = action.runs.steps[0];
+ assert.doesNotMatch(step.run, /\$\{\{/);
+ assert.match(step.run, /acquire\|release/);
+ for (const key of ['LEASE_MODE','LEASE_RESOURCE','LEASE_TTL','LEASE_WAIT','LEASE_ROOT']) assert.ok(step.env[key], key);
+ assert.equal(action.inputs.mode.required, true);
+ assert.equal(action.inputs.resource.required, true);
+ assert.equal(Number(action.inputs['wait-seconds'].default) > 0, true);
+});
