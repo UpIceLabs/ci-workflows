@@ -182,3 +182,38 @@ def test_cli_rejects_a_bad_resource_name(tmp_path):
     bad = subprocess.run([sys.executable, str(SOURCE), "acquire", "--resource", "../x",
                           "--root", str(tmp_path)], capture_output=True, text=True)
     assert bad.returncode == 2
+
+
+def release_cli(tmp_path, *, root=None, idfile=None, receipt=None):
+    return subprocess.run([sys.executable, str(SOURCE), "release", "--resource", "disk",
+                           "--root", str(root or tmp_path / "root"), "--id-file", str(idfile or tmp_path / "id"),
+                           "--receipt", str(receipt or tmp_path / "r.jsonl")], capture_output=True, text=True)
+
+
+def test_release_with_an_unusable_lease_root_warns_and_passes(tmp_path):
+    (tmp_path / "id").write_text("abc\n")
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("x")
+    done = release_cli(tmp_path, root=blocker / "sub")
+    assert done.returncode == 0 and "::warning::" in done.stderr and "Traceback" not in done.stderr
+
+
+def test_release_with_an_unreadable_id_file_warns_and_passes(tmp_path):
+    (tmp_path / "id").mkdir()  # reading a directory raises
+    done = release_cli(tmp_path)
+    assert done.returncode == 0 and "::warning::" in done.stderr and "Traceback" not in done.stderr
+
+
+def test_release_with_an_id_file_that_is_not_text_warns_and_passes(tmp_path):
+    (tmp_path / "id").write_bytes(b"\xff\xfe\x00bad")
+    done = release_cli(tmp_path)
+    assert done.returncode == 0 and "Traceback" not in done.stderr
+
+
+def test_release_with_a_receipt_that_cannot_be_written_warns_and_passes(tmp_path):
+    assert run_cli(tmp_path, "acquire", "--ttl", "600", "--wait", "0").returncode == 0
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x")
+    done = release_cli(tmp_path, receipt=blocker / "r.jsonl")
+    assert done.returncode == 0 and "::warning::" in done.stderr and "Traceback" not in done.stderr
+    assert not (tmp_path / "root" / "disk.lock").exists()  # the lease itself was still released

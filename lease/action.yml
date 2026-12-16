@@ -43,12 +43,17 @@ runs:
         fi
         receipt="${RUNNER_TEMP:?}/lease-receipts/${LEASE_RESOURCE}.jsonl"
         idfile="${RUNNER_TEMP}/lease-receipts/${LEASE_RESOURCE}.id"
-        mkdir -p "${RUNNER_TEMP}/lease-receipts"
-        echo "receipt=$receipt" >> "$GITHUB_OUTPUT"
+        fail() {  # a release step never fails the job; acquire does
+          if [ "$LEASE_MODE" = release ]; then echo "::warning::lease release problem: $1" >&2; exit 0; fi
+          echo "lease: $1" >&2; exit 1
+        }
+        mkdir -p "${RUNNER_TEMP}/lease-receipts" || fail "cannot create the receipt directory"
+        echo "receipt=$receipt" >> "$GITHUB_OUTPUT" || fail "cannot write step output"
         args=(--resource "$LEASE_RESOURCE" --id-file "$idfile" --receipt "$receipt")
         [ -z "$LEASE_ROOT" ] || args+=(--root "$LEASE_ROOT")
         if [ "$LEASE_MODE" = acquire ]; then args+=(--ttl "$LEASE_TTL" --wait "$LEASE_WAIT"); fi
         status=0
         python3 "$GITHUB_ACTION_PATH/lease.py" "$LEASE_MODE" "${args[@]}" || status=$?
-        { echo "### Lease $LEASE_MODE: $LEASE_RESOURCE (exit $status)"; echo '```'; tail -n 3 "$receipt" 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        { echo "### Lease $LEASE_MODE: $LEASE_RESOURCE (exit $status)"; echo '```'; tail -n 3 "$receipt" 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "::warning::lease summary not written" >&2
+        if [ "$LEASE_MODE" = release ]; then exit 0; fi
         exit "$status"
