@@ -240,3 +240,32 @@ curl, sha256sum and tar with xz support. It checks the architecture-specific
 BtbN 8.1 archive digest before extraction, encodes a short clip and verifies
 H.264 and AAC streams with ffprobe before exposing both binaries on PATH.
 It does not require elevated privileges or change the system installation.
+
+## Resource lease
+
+`lease/` is a composite Action for jobs on self-hosted runners that share mutable state
+(a database, a disk, a toolchain cache). Hosted runners are ephemeral and need none.
+It follows the BenchSight DEV lock (BEN-17831): a lock directory with `lease.json`
+(holder, lease id, expiry). Take it before the work and give it back in a later step that
+always runs:
+
+```yaml
+- uses: UpIceLabs/ci-workflows/lease@REVIEWED_COMMIT_SHA
+  with: {mode: acquire, resource: dev-database, ttl-seconds: "2400", wait-seconds: "600"}
+- run: ./the-shared-work
+- if: always()
+  uses: UpIceLabs/ci-workflows/lease@REVIEWED_COMMIT_SHA
+  with: {mode: release, resource: dev-database}
+```
+
+- `ttl-seconds` must exceed the job `timeout-minutes`. Nothing renews it, so a killed runner
+  frees the resource at expiry. Largest value 21600.
+- `wait-seconds` bounds the wait. When it passes the step fails and the receipt says who holds the lease.
+- A lease past its expiry is taken over, and the takeover is logged with the previous holder.
+  A lock with no readable `lease.json` is never taken over.
+- Release removes only the lease this job took. If acquire failed, or the lease was taken over
+  after expiry, release changes nothing and passes.
+- Receipt: `$RUNNER_TEMP/lease-receipts/<resource>.jsonl`, also shown in the step summary.
+- Lock directories live under `~/.ci-leases` on the runner unless `root` is set.
+- Resource names match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
+- Never hold a lease around a job that decides a merge on mothership, auditor or gatekeeper.
