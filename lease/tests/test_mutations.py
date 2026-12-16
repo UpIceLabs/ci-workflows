@@ -20,6 +20,8 @@ MUTATIONS = {
     "missing inode accepted": ('return cur.get("lock_ino") == st.st_ino', 'return cur.get("lock_ino") in (None, st.st_ino)'),
     "release fails on bad name": ('        if args.cmd == "release":\n            print("::warning::lease release skipped', '        if False:\n            print("::warning::lease release skipped'),
     "release not-ours is silent": ('    if not ok:\n        print("::warning::lease %s not released', '    if False:\n        print("::warning::lease %s not released'),
+    "release lets OS errors through": ("    except (OSError, ValueError) as exc:  # ValueError", "    except KeyError as exc:  # ValueError"),
+    "release ignores id-file read errors": ("    except (OSError, ValueError) as exc:  # ValueError", "    except OSError as exc:  # ValueError"),
     "renew command back": ('choices=["acquire", "release", "status"]', 'choices=["acquire", "renew", "release", "status"]'),
     "unbounded ttl": ("if not 0 < ttl <= MAX_TTL_S:", "if False:"),
     "unbounded wait": ("if not 0 <= wait <= MAX_WAIT_S:", "if False:"),
