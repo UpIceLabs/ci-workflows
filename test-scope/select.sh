@@ -2,7 +2,7 @@
 # changed on pull_request, full on every other event. Any doubt falls open to full. Never fails.
 set -u
 effective=full; reason=""; changed=0
-: > "$RUNNER_TEMP/changed-files.txt"
+: > "$RUNNER_TEMP/changed-files.txt"; : > "$RUNNER_TEMP/changed-files.z"
 case "$SCOPE" in
   auto) if [ "$EVENT" = "pull_request" ]; then want=changed; else want=full; reason="event-$EVENT"; fi ;;
   full) want=full; reason="requested-full" ;;
@@ -17,10 +17,12 @@ if [ "$want" = "changed" ]; then
   header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN:-}" | base64 | tr -d '\n')"
   if [ -z "${BASE_SHA:-}" ]; then reason="no-base-sha"
   elif ! git -c "http.extraheader=$header" fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null; then reason="base-fetch-failed"
-  elif ! git diff --name-only "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.txt" 2>/dev/null; then reason="diff-failed"
+  elif ! git -c core.quotepath=off diff --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.z" 2>/dev/null; then reason="diff-failed"
   else
+    tr '\0' '\n' < "$RUNNER_TEMP/changed-files.z" > "$RUNNER_TEMP/changed-files.txt"
     changed=$(wc -l < "$RUNNER_TEMP/changed-files.txt" | tr -d ' ')
-    if [ "$changed" -eq 0 ]; then reason="empty-diff"
+    if [ "$(tr -cd '\0' < "$RUNNER_TEMP/changed-files.z" | wc -c | tr -d ' ')" != "$changed" ]; then reason="unsafe-filename"
+    elif [ "$changed" -eq 0 ]; then reason="empty-diff"
     elif grep -Eq "$shared" "$RUNNER_TEMP/changed-files.txt"; then reason="shared-config-changed"
     else effective=changed; fi
   fi
