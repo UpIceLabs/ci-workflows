@@ -85,7 +85,7 @@ test-config or `.github/` file changed, or no safe selection exists. Selection: 
 runs changed test files plus test files naming a changed module, only when every changed file is
 `.py`; `kind: node` uses `vitest related` or `jest --findRelatedTests` when `package.json` declares
 one (`exec-prefix` says how to run a local binary). `changed-command` replaces the default selection
-(the file list path is in `$CHANGED_FILES`). It always writes and uploads `test-scope-receipt-*`
+(the newline-separated file list path is in `$CHANGED_FILES`, the NUL-separated one in `$CHANGED_FILES_Z`; a file name containing a newline falls open to the full command). It always writes and uploads `test-scope-receipt-*`
 (`test-scope-receipt/v1`: event, requested, effective, reason, changed file count, outcome); the
 upload cannot fail the job. The reusable node and python gates call it in a later change.
 
