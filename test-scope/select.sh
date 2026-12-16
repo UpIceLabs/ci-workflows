@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# changed on pull_request, full on every other event. Any doubt falls open to full. Never fails.
+set -u
+effective=full; reason=""; changed=0
+: > "$RUNNER_TEMP/changed-files.txt"
+case "$SCOPE" in
+  auto) if [ "$EVENT" = "pull_request" ]; then want=changed; else want=full; reason="event-$EVENT"; fi ;;
+  full) want=full; reason="requested-full" ;;
+  *) want=full; reason="unknown-test-scope" ;;
+esac
+case "$KIND" in
+  node) shared='(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|bun\.lockb?|\.npmrc|\.yarnrc(\.yml)?|tsconfig[^/]*\.json|(jest|vitest|vite)\.config\.[a-z]+|\.nvmrc)$|^\.github/' ;;
+  python) shared='(^|/)(requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|tox\.ini|pytest\.ini|conftest\.py|uv\.lock|poetry\.lock|Pipfile(\.lock)?|constraints[^/]*\.txt|\.python-version)$|^\.github/' ;;
+  *) want=full; reason="unknown-kind"; shared='^$' ;;
+esac
+if [ "$want" = "changed" ]; then
+  header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN:-}" | base64 | tr -d '\n')"
+  if [ -z "${BASE_SHA:-}" ]; then reason="no-base-sha"
+  elif ! git -c "http.extraheader=$header" fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null; then reason="base-fetch-failed"
+  elif ! git diff --name-only "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.txt" 2>/dev/null; then reason="diff-failed"
+  else
+    changed=$(wc -l < "$RUNNER_TEMP/changed-files.txt" | tr -d ' ')
+    if [ "$changed" -eq 0 ]; then reason="empty-diff"
+    elif grep -Eq "$shared" "$RUNNER_TEMP/changed-files.txt"; then reason="shared-config-changed"
+    else effective=changed; fi
+  fi
+fi
+{ echo "effective=$effective"; echo "reason=$reason"; echo "changed=$changed"; } >> "$GITHUB_OUTPUT"
+echo "test-scope: requested=$SCOPE effective=$effective reason=${reason:-none} changed=$changed"

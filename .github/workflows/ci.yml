@@ -30,6 +30,22 @@ jobs:
       - run: python -m pip install pytest==8.4.2
       - run: npm test --prefix reachability
       - run: node --test tests/*.test.cjs
+      - run: python -m pytest -q lease/tests
+      - name: Lease action acquires and releases
+        uses: ./lease
+        with: {mode: acquire, resource: ci-selftest, ttl-seconds: "120", wait-seconds: "0", root: "${{ runner.temp }}/leases"}
+      - name: Lease is held and a second holder is refused
+        shell: bash
+        run: |
+          test -d "$RUNNER_TEMP/leases/ci-selftest.lock"
+          ! python3 lease/lease.py acquire --resource ci-selftest --root "$RUNNER_TEMP/leases" --ttl 60 --wait 0
+      - name: Release lease
+        if: always()
+        uses: ./lease
+        with: {mode: release, resource: ci-selftest, root: "${{ runner.temp }}/leases"}
+      - name: Lease is gone after release
+        shell: bash
+        run: test ! -e "$RUNNER_TEMP/leases/ci-selftest.lock"
       - uses: ./reachability
       - uses: ./ffmpeg
       - name: Confirm verified media tools on PATH

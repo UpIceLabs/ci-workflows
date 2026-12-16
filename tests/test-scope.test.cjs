@@ -5,15 +5,12 @@ const path = require('node:path');
 const os = require('node:os');
 const {spawnSync} = require('node:child_process');
 const yaml = require('../reachability/node_modules/js-yaml');
-const root = path.resolve(__dirname, '..');
-const load = gate => yaml.load(fs.readFileSync(path.join(root, `.github/workflows/${gate}-gates.yml`), 'utf8'));
+const dirAction = path.resolve(__dirname, '../test-scope');
 const git = (cwd, ...args) => {
  const r = spawnSync('git', ['-c','user.email=t@example.com','-c','user.name=t','-c','commit.gpgsign=false',...args], {cwd, encoding:'utf8'});
  assert.equal(r.status, 0, r.stderr);
  return r.stdout.trim();
 };
-
-// Build an origin with a base commit, then a clone whose HEAD adds `change`.
 function fixture(t, change) {
  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-'));
  t.after(() => fs.rmSync(base, {recursive:true, force:true}));
@@ -31,76 +28,146 @@ function fixture(t, change) {
  git(work, 'add', '.'); git(work, 'commit', '-qm', 'change');
  return {work, baseSha, temp: fs.mkdtempSync(path.join(base, 'tmp-'))};
 }
-
-function select(gate, env, cwd, temp) {
- const step = load(gate).jobs.gates.steps.find(s => s.id === 'scope');
- const out = path.join(temp, 'output');
- fs.writeFileSync(out, '');
- const r = spawnSync('bash', ['-e', '-c', step.run], {cwd, encoding:'utf8',
+const bash = (script, env, cwd, temp) => {
+ const out = path.join(temp, 'output'); fs.writeFileSync(out, '');
+ const r = spawnSync('bash', [path.join(dirAction, script)], {cwd, encoding:'utf8',
   env: {PATH: process.env.PATH, HOME: process.env.HOME, RUNNER_TEMP: temp, GITHUB_OUTPUT: out, TOKEN: 'x', ...env}});
+ const outputs = Object.fromEntries(fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map(l => l.split(/=(.*)/s).slice(0, 2)));
+ return {...r, outputs};
+};
+const select = (kind, env, f) => {
+ const r = bash('select.sh', {KIND: kind, ...env}, f.work, f.temp);
  assert.equal(r.status, 0, r.stdout + r.stderr);
- return Object.fromEntries(fs.readFileSync(out, 'utf8').trim().split('\n').map(l => l.split(/=(.*)/s).slice(0, 2)));
-}
+ return r.outputs;
+};
 
-for (const gate of ['node', 'python']) {
- const src = gate === 'node' ? 'a.js' : 'a.py';
- test(`${gate}: pull_request narrows to the changed scope`, t => {
+for (const kind of ['node', 'python']) {
+ const src = kind === 'node' ? 'a.js' : 'a.py';
+ test(`${kind}: pull_request narrows to the changed scope`, t => {
   const f = fixture(t, {[src]: 'y\n'});
-  const out = select(gate, {REQUESTED:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f.work, f.temp);
+  const out = select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
   assert.equal(out.effective, 'changed'); assert.equal(out.changed, '1');
   assert.match(fs.readFileSync(path.join(f.temp, 'changed-files.txt'), 'utf8'), new RegExp(src));
  });
  for (const event of ['merge_group', 'push', 'schedule', 'workflow_dispatch']) {
-  test(`${gate}: ${event} always runs the full suite`, t => {
+  test(`${kind}: ${event} always runs the full suite`, t => {
    const f = fixture(t, {[src]: 'y\n'});
-   const out = select(gate, {REQUESTED:'auto', EVENT:event, BASE_SHA:f.baseSha}, f.work, f.temp);
+   const out = select(kind, {SCOPE:'auto', EVENT:event, BASE_SHA:f.baseSha}, f);
    assert.equal(out.effective, 'full'); assert.equal(out.reason, `event-${event}`);
   });
  }
- test(`${gate}: a missing base, failed fetch or unknown value falls open to full`, t => {
+ test(`${kind}: a missing base, failed fetch or unknown value falls open to full`, t => {
   const f = fixture(t, {[src]: 'y\n'});
-  assert.deepEqual(
-   [{BASE_SHA:''}, {BASE_SHA:'0'.repeat(40)}].map(e => select(gate, {REQUESTED:'auto', EVENT:'pull_request', ...e}, f.work, f.temp).effective),
-   ['full', 'full']);
-  assert.equal(select(gate, {REQUESTED:'chnaged', EVENT:'pull_request', BASE_SHA:f.baseSha}, f.work, f.temp).effective, 'full');
-  assert.equal(select(gate, {REQUESTED:'full', EVENT:'pull_request', BASE_SHA:f.baseSha}, f.work, f.temp).effective, 'full');
+  for (const BASE_SHA of ['', '0'.repeat(40)])
+   assert.equal(select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA}, f).effective, 'full');
+  assert.equal(select(kind, {SCOPE:'chnaged', EVENT:'pull_request', BASE_SHA:f.baseSha}, f).effective, 'full');
+  assert.equal(select(kind, {SCOPE:'full', EVENT:'pull_request', BASE_SHA:f.baseSha}, f).effective, 'full');
  });
- test(`${gate}: dependency or workflow changes force the full suite`, t => {
-  const shared = gate === 'node' ? 'package.json' : 'pyproject.toml';
+ test(`${kind}: dependency or workflow changes force the full suite`, t => {
+  const shared = kind === 'node' ? 'package.json' : 'pyproject.toml';
   for (const file of [shared, '.github/workflows/ci.yml']) {
    const f = fixture(t, {[src]: 'y\n', [file]: '{}\n'});
-   const out = select(gate, {REQUESTED:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f.work, f.temp);
+   const out = select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
    assert.equal(out.effective, 'full', file); assert.equal(out.reason, 'shared-config-changed');
   }
  });
- test(`${gate}: declares test-scope default auto and writes an uploaded receipt`, () => {
-  const wf = load(gate);
-  assert.equal(wf.on.workflow_call.inputs['test-scope'].default, 'auto');
-  const steps = wf.jobs.gates.steps;
-  const receipt = steps.find(s => s.name === 'Write test-scope receipt');
-  assert.equal(receipt.if, '${{ always() }}');
-  assert.match(receipt.run, /test-scope-receipt\/v1/);
-  const upload = steps.find(s => s.name === 'Upload test-scope receipt');
-  assert.match(upload.uses, /^actions\/upload-artifact@[a-f0-9]{40}/);
-  assert.equal(upload['continue-on-error'], true);
- });
 }
+test('an empty diff falls open to full', t => {
+ const f = fixture(t, {'a.py': 'y\n'});
+ const head = git(f.work, 'rev-parse', 'HEAD');
+ git(f.work, 'push', '-q', 'origin', 'HEAD:refs/heads/same');
+ const out = select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:head}, f);
+ assert.equal(out.effective, 'full'); assert.equal(out.reason, 'empty-diff');
+});
+const SHARED = {
+ node: ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+  'bun.lock', 'bun.lockb', '.npmrc', '.yarnrc', '.yarnrc.yml', 'tsconfig.json', 'tsconfig.base.json', 'jest.config.js',
+  'vitest.config.ts', 'vite.config.ts', '.nvmrc', 'ui/package.json', 'ui/yarn.lock'],
+ python: ['requirements.txt', 'requirements-dev.txt', 'constraints.txt', 'pyproject.toml', 'setup.py', 'setup.cfg', 'tox.ini',
+  'pytest.ini', 'conftest.py', 'tests/conftest.py', 'uv.lock', 'poetry.lock', 'Pipfile', 'Pipfile.lock', '.python-version',
+  'svc/pyproject.toml', 'svc/poetry.lock'],
+};
+for (const [kind, files] of Object.entries(SHARED)) {
+ for (const file of files) {
+  test(`${kind}: a change to ${file} runs the full suite`, t => {
+   const f = fixture(t, {[kind === 'node' ? 'a.js' : 'b.py']: 'y\n', [file]: 'x\n'});
+   const out = select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
+   assert.equal(out.effective, 'full', file); assert.equal(out.reason, 'shared-config-changed');
+  });
+ }
+}
+test('source files that only resemble lockfiles still narrow', t => {
+ for (const [kind, file] of [['node', 'src/yarn.lock.ts'], ['node', 'lib/bun.lockfile.js'], ['python', 'pkg/poetry_lock.py'], ['python', 'pkg/requirements.py']]) {
+  const f = fixture(t, {[file]: 'y\n'});
+  assert.equal(select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f).effective, 'changed', file);
+ }
+});
+test('an unknown kind runs the full suite', t => {
+ const f = fixture(t, {'a.py': 'y\n'});
+ assert.equal(select('ruby', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f).effective, 'full');
+});
 
-test('python: changed scope runs only the matching tests, full suite otherwise', t => {
- const step = load('python').jobs.gates.steps.find(s => s.id === 'tests');
- const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-py-'));
+const runStep = (kind, effective, files, extra, setup) => t => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-run-'));
  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
- const call = (effective, files) => {
-  fs.writeFileSync(path.join(dir, 'changed-files.txt'), files.join('\n') + '\n');
-  return spawnSync('bash', ['-e', '-c', step.run.replaceAll('python -m pytest', 'echo PYTEST')], {cwd:dir, encoding:'utf8',
-   env:{PATH:process.env.PATH, RUNNER_TEMP:dir, EFFECTIVE:effective, CHANGED_COMMAND:''}});
- };
- fs.writeFileSync(path.join(dir, 'widget.py'), 'x=1\n');
- fs.writeFileSync(path.join(dir, 'test_widget.py'), 'import widget\n');
- fs.writeFileSync(path.join(dir, 'test_other.py'), 'pass\n');
- assert.match(call('changed', ['widget.py']).stdout, /PYTEST -q \.\/test_widget\.py|PYTEST -q test_widget\.py/);
- assert.doesNotMatch(call('changed', ['widget.py']).stdout, /test_other/);
- assert.match(call('changed', ['README.md']).stdout, /full suite/);       // non-python change falls open
- assert.match(call('changed', ['orphan.py']).stdout, /full suite/);        // no matching test falls open
- assert.doesNotMatch(call('full', ['widget.py']).stdout, /test_widget/);   // full ignores the file list
+ setup?.(dir);
+ fs.writeFileSync(path.join(dir, 'changed-files.txt'), files.join('\n') + '\n');
+ return spawnSync('bash', [path.join(dirAction, 'run.sh')], {cwd:dir, encoding:'utf8',
+  env:{PATH:process.env.PATH, RUNNER_TEMP:dir, KIND:kind, EFFECTIVE:effective, CHANGED_COMMAND:'',
+   FULL_COMMAND:'echo FULL', EXEC_PREFIX:'echo EXEC', ...extra}});
+};
+const pySetup = d => {
+ fs.writeFileSync(path.join(d, 'widget.py'), 'x=1\n');
+ fs.writeFileSync(path.join(d, 'test_widget.py'), 'import widget\n');
+ fs.writeFileSync(path.join(d, 'test_other.py'), 'pass\n');
+};
+test('python: changed scope runs only the matching tests, else the full command', t => {
+ const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bin-'));
+ t.after(() => fs.rmSync(bin, {recursive:true, force:true}));
+ fs.writeFileSync(path.join(bin, 'python'), '#!/bin/sh\necho PYTHON "$@"\n', {mode:0o755});
+ const env = {PATH: `${bin}:${process.env.PATH}`};
+ let r = runStep('python', 'changed', ['widget.py'], env, pySetup)(t);
+ assert.match(r.stdout, /PYTHON -m pytest -q .*test_widget\.py/); assert.doesNotMatch(r.stdout, /test_other|FULL/);
+ for (const files of [['README.md'], ['orphan.py'], ['widget.py', 'README.md']]) {
+  r = runStep('python', 'changed', files, env, pySetup)(t);
+  assert.match(r.stdout, /full suite[\s\S]*FULL/, files.join());
+ }
+ r = runStep('python', 'full', ['widget.py'], env, pySetup)(t);
+ assert.equal(r.stdout.trim(), 'FULL');
+});
+test('node: changed scope uses the declared runner, otherwise the full command', t => {
+ const setup = d => fs.writeFileSync(path.join(d, 'package.json'), '{"devDependencies":{"vitest":"1"}}');
+ let r = runStep('node', 'changed', ['src/a.ts', 'README.md'], {}, setup)(t);
+ assert.match(r.stdout, /EXEC vitest related --run src\/a\.ts/); assert.doesNotMatch(r.stdout, /FULL/);
+ r = runStep('node', 'changed', ['README.md'], {}, setup)(t);
+ assert.match(r.stdout, /FULL/);
+ r = runStep('node', 'changed', ['src/a.ts'], {}, d => fs.writeFileSync(path.join(d, 'package.json'), '{}'))(t);
+ assert.match(r.stdout, /no safe changed selection[\s\S]*FULL/);
+});
+test('a failing changed run or failing full run keeps its exit code', t => {
+ let r = runStep('node', 'changed', ['a.ts'], {CHANGED_COMMAND:'exit 7'})(t);
+ assert.equal(r.status, 7);
+ r = runStep('node', 'full', ['a.ts'], {FULL_COMMAND:'exit 3'})(t);
+ assert.equal(r.status, 3);
+});
+test('the receipt is sanitized JSON with the effective scope', t => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-rcpt-'));
+ t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+ const r = bash('receipt.sh', {REPO:'o/r', SHA:'a'.repeat(40), EVENT:'pull_request', SCOPE:'auto"x', EFFECTIVE:'changed', REASON:'', CHANGED:'3', OUTCOME:'success', KEY:'node-./ui web'}, dir, dir);
+ assert.equal(r.status, 0, r.stderr);
+ const doc = JSON.parse(fs.readFileSync(path.join(dir, 'test-scope-receipt.json'), 'utf8'));
+ assert.equal(doc.schema, 'test-scope-receipt/v1'); assert.equal(doc.effective, 'changed');
+ assert.equal(doc.requested, 'auto_x'); assert.equal(doc.changed_files, 3);
+ assert.equal(r.outputs.key, 'node-._ui_web');
+});
+test('action: composite, pinned, receipt and upload always run and cannot fail the gate', () => {
+ const a = yaml.load(fs.readFileSync(path.join(dirAction, 'action.yml'), 'utf8'));
+ assert.equal(a.runs.using, 'composite');
+ assert.equal(a.inputs.scope.default, 'auto');
+ const steps = a.runs.steps;
+ assert.equal(steps.find(s => s.id === 'receipt').if, '${{ always() }}');
+ const up = steps.find(s => s.uses);
+ assert.match(up.uses, /^actions\/upload-artifact@[a-f0-9]{40}/);
+ assert.equal(up['continue-on-error'], true); assert.equal(up.if, '${{ always() }}');
+ for (const s of steps.filter(s => s.run)) assert.equal(s.shell, 'bash');
 });

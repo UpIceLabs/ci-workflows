@@ -31,8 +31,7 @@ Reusable workflows:
   declare Ruff and pytest in the default dev dependencies. Otherwise install
   existing requirements and project dev extra plus pinned tools. Enabled tests
   fail when no tests are collected. Inputs: `python-version`, `working-directory`,
-  `run-lint`, `run-tests`, `test-scope`, `changed-test-command`, `runs-on`, `timeout-minutes` (default 15).
-  See [Test scope](#test-scope).
+  `run-lint`, `run-tests`, `test-scope`, `runs-on`, `timeout-minutes` (default 15). See [Test scope action](#test-scope-action).
 - `rust-gates.yml` runs `cargo test --workspace --locked` with the runner's
   Rust toolchain. Choose a runner with Cargo, rustc, rustdoc and required
   system libraries. Set `working-directory` to the workspace root containing
@@ -58,7 +57,7 @@ Reusable workflows:
   hash and commit, with dependency-matched restore). Missing enabled scripts fail.
   Set `use-npm: true` for npm ci with a committed package-lock.json instead.
   This skips pnpm setup and keys both caches on the npm lockfile.
-  Inputs: `use-npm`, `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `test-scope`, `changed-test-command`, `runs-on`, `timeout-minutes` (default 15). See [Test scope](#test-scope).
+  Inputs: `use-npm`, `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `test-scope`, `runs-on`, `timeout-minutes` (default 15). See [Test scope action](#test-scope-action).
 - `stuck-run-reaper.yml` (report only, read-only permissions everywhere) and
   `stuck-run-reaper-cancel.yml` (reports and cancels; the only workflow requesting
   `actions: write`, so only callers that choose it grant that permission). Both
@@ -75,22 +74,25 @@ Reusable workflows:
   `CI_RUNNER`, so the reaper does not queue behind the runs it reaps),
   `timeout-minutes` (default 5).
 
-### Test scope
+### Test scope action
 
-`node-gates.yml` and `python-gates.yml` take `test-scope` (default `auto`). With `auto`,
-a `pull_request` run tests only what the diff against the PR base touches (changed
-first); every other event (`merge_group`, `push`, `schedule`, `workflow_dispatch`) runs the
-full suite. `full` always runs everything. The gate falls open to the full suite when the
-base SHA is missing, the fetch or diff fails, the diff is empty, the value is unknown, a
-dependency, lockfile, test-config or `.github/` file changed, or no safe selection exists.
-Selection: Python runs changed test files plus test files naming a changed module (only
-when every changed file is `.py`); Node uses `vitest related` or `jest --findRelatedTests`
-when the project declares one. `changed-test-command` replaces the default selection (the
-file list path is in `$CHANGED_FILES`). Each gate uploads `test-scope-receipt-*`
-(`test-scope-receipt/v1`: event, requested, effective, reason, changed file count, outcome).
-A caller proves the full-suite path by calling the gate with `test-scope: auto` from a
-workflow that also triggers on `merge_group`, `push` or `schedule`; the fleet audit
-(`ci_guard_audit.py`) checks exactly that, statically, against a pinned revision.
+`test-scope/` is a composite Action that runs a test command changed-first. With `scope: auto`
+a `pull_request` run executes only what the diff against the PR base touches; every other event
+(`merge_group`, `push`, `schedule`, `workflow_dispatch`) runs `full-command`. `scope: full`
+always runs everything. It falls open to the full command when the base SHA is missing, the fetch
+or diff fails, the diff is empty, the value or `kind` is unknown, a dependency, lockfile,
+test-config or `.github/` file changed, or no safe selection exists. Selection: `kind: python`
+runs changed test files plus test files naming a changed module, only when every changed file is
+`.py`; `kind: node` uses `vitest related` or `jest --findRelatedTests` when `package.json` declares
+one (`exec-prefix` says how to run a local binary). `changed-command` replaces the default selection
+(the file list path is in `$CHANGED_FILES`). It always writes and uploads `test-scope-receipt-*`
+(`test-scope-receipt/v1`: event, requested, effective, reason, changed file count, outcome); the
+upload cannot fail the job. The reusable node and python gates call it for their test step: `test-scope` (default `auto`) sets `scope`; `full` always runs the whole suite.
+
+```yaml
+- uses: UpIceLabs/ci-workflows/test-scope@REVIEWED_COMMIT_SHA
+  with: {kind: python, full-command: python -m pytest -q}
+```
 
 ### Migration to canonical gates
 
@@ -258,3 +260,32 @@ curl, sha256sum and tar with xz support. It checks the architecture-specific
 BtbN 8.1 archive digest before extraction, encodes a short clip and verifies
 H.264 and AAC streams with ffprobe before exposing both binaries on PATH.
 It does not require elevated privileges or change the system installation.
+
+## Resource lease
+
+`lease/` is a composite Action for jobs on self-hosted runners that share mutable state
+(a database, a disk, a toolchain cache). Hosted runners are ephemeral and need none.
+It follows the BenchSight DEV lock (BEN-17831): a lock directory with `lease.json`
+(holder, lease id, expiry). Take it before the work and give it back in a later step that
+always runs:
+
+```yaml
+- uses: UpIceLabs/ci-workflows/lease@REVIEWED_COMMIT_SHA
+  with: {mode: acquire, resource: dev-database, ttl-seconds: "2400", wait-seconds: "600"}
+- run: ./the-shared-work
+- if: always()
+  uses: UpIceLabs/ci-workflows/lease@REVIEWED_COMMIT_SHA
+  with: {mode: release, resource: dev-database}
+```
+
+- `ttl-seconds` must exceed the job `timeout-minutes`. Nothing renews it, so a killed runner
+  frees the resource at expiry. Largest value 21600.
+- `wait-seconds` bounds the wait. When it passes the step fails and the receipt says who holds the lease.
+- A lease past its expiry is taken over, and the takeover is logged with the previous holder.
+  A lock with no readable `lease.json` is never taken over.
+- Release removes only the lease this job took. If acquire failed, or the lease was taken over
+  after expiry, release changes nothing and passes.
+- Receipt: `$RUNNER_TEMP/lease-receipts/<resource>.jsonl`, also shown in the step summary.
+- Lock directories live under `~/.ci-leases` on the runner unless `root` is set.
+- Resource names match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
+- Never hold a lease around a job that decides a merge on mothership, auditor or gatekeeper.
