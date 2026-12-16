@@ -378,3 +378,18 @@ test('lease action validates the resource name before touching any path, and rel
  assert.equal(run('acquire', 'ok-name').status, 0);
  assert.equal(run('release', 'ok-name').status, 0);
 });
+
+test('lease release step passes even when the receipt directory cannot be created', t => {
+ const step = read('lease/action.yml').runs.steps[0];
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lease-action-oserr-'));
+ t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+ fs.writeFileSync(path.join(dir, 'file'), 'x');
+ const env = {...process.env, LEASE_MODE:'release', LEASE_RESOURCE:'ok', LEASE_TTL:'60', LEASE_WAIT:'0', LEASE_ROOT:'',
+  RUNNER_TEMP:path.join(dir, 'file'), GITHUB_OUTPUT:path.join(dir,'out'), GITHUB_STEP_SUMMARY:path.join(dir,'sum'),
+  GITHUB_ACTION_PATH:path.join(root,'lease')};
+ const release = spawnSync('bash', ['-e','-o','pipefail','-c',step.run], {encoding:'utf8', env});
+ assert.equal(release.status, 0, release.stderr);
+ assert.match(release.stderr, /::warning::/);
+ const acquire = spawnSync('bash', ['-e','-o','pipefail','-c',step.run], {encoding:'utf8', env:{...env, LEASE_MODE:'acquire'}});
+ assert.notEqual(acquire.status, 0);
+});

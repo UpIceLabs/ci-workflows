@@ -171,6 +171,32 @@ def release(lock, lease_id):
         return not lock.exists()
 
 
+def release_step(lock, idfile, args):
+    """The always() step. Any OS error becomes a warning: it must never fail the job."""
+    stage = "reading the lease id"
+    try:
+        lease_id = None
+        if idfile and idfile.exists():
+            lease_id = idfile.read_text(encoding="utf-8").strip() or None
+        stage = "releasing the lock"
+        ok = bool(lease_id) and release(lock, lease_id)
+        reason = "released" if ok else ("nothing_acquired" if not lease_id else "not_ours_or_gone")
+        stage = "writing the receipt"
+        receipt(args.receipt, "released" if ok else "not_released", resource=args.resource,
+                lease_id=lease_id, reason=reason)
+        stage = "removing the lease id file"
+        if idfile and idfile.exists():
+            idfile.unlink()
+    except (OSError, ValueError) as exc:  # ValueError covers an id file that is not text
+        print("::warning::lease %s release problem while %s: %s; job continues" % (args.resource, stage, exc),
+              file=sys.stderr)
+        return 0
+    if not ok:
+        print("::warning::lease %s not released (%s); left in place" % (args.resource, reason), file=sys.stderr)
+    print("lease: %s (%s)" % (args.resource, reason))
+    return 0  # an always() release must never fail the job
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("cmd", choices=["acquire", "release", "status"])
@@ -190,6 +216,8 @@ def main(argv):
         print("lease: %s" % exc, file=sys.stderr)
         return 2
     idfile = Path(args.id_file) if args.id_file else None
+    if args.cmd == "release":
+        return release_step(lock, idfile, args)
     lease_id = None
     if idfile and idfile.exists():
         lease_id = idfile.read_text(encoding="utf-8").strip() or None
@@ -220,17 +248,6 @@ def main(argv):
                   % (reclaimed.get("holder"), reclaimed.get("expires_at")), file=sys.stderr)
         print(json.dumps(row, sort_keys=True))
         return 0
-    ok = bool(lease_id) and release(lock, lease_id)
-    reason = "released" if ok else ("nothing_acquired" if not lease_id else "not_ours_or_gone")
-    receipt(args.receipt, "released" if ok else "not_released", resource=args.resource,
-            lease_id=lease_id, reason=reason)
-    if idfile and idfile.exists():
-        with contextlib.suppress(OSError):
-            idfile.unlink()
-    if not ok:
-        print("::warning::lease %s not released (%s); left in place" % (args.resource, reason), file=sys.stderr)
-    print("lease: %s (%s)" % (args.resource, reason))
-    return 0  # an always() release must never fail the job
 
 
 if __name__ == "__main__":
