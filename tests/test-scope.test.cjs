@@ -102,6 +102,20 @@ test('source files that only resemble lockfiles still narrow', t => {
   assert.equal(select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f).effective, 'changed', file);
  }
 });
+test('a working-directory below the root gets names relative to it; outside changes fall open', t => {
+ const sub = (f, env) => select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha, ...env}, {...f, work: path.join(f.work, 'pkg')});
+ let f = fixture(t, {'pkg/a.py': 'y\n', 'pkg/x/test_b.py': 'y\n'});
+ let out = sub(f);
+ assert.equal(out.effective, 'changed'); assert.equal(out.changed, '2');
+ assert.deepEqual(fs.readFileSync(path.join(f.temp, 'changed-files.txt'), 'utf8').trim().split('\n').sort(), ['a.py', 'x/test_b.py']);
+ assert.deepEqual(fs.readFileSync(path.join(f.temp, 'changed-files.z'), 'utf8').split('\0').filter(Boolean).sort(), ['a.py', 'x/test_b.py']);
+ f = fixture(t, {'pkg/a.py': 'y\n', 'other.py': 'y\n'});
+ out = sub(f); assert.equal(out.effective, 'full'); assert.equal(out.reason, 'outside-working-directory');
+ f = fixture(t, {'pkg/a.py': 'y\n', 'pkg-extra/b.py': 'y\n'});   // sibling sharing the prefix text is outside
+ out = sub(f); assert.equal(out.effective, 'full'); assert.equal(out.reason, 'outside-working-directory');
+ f = fixture(t, {'pkg/a.py': 'y\n', 'pkg/poetry.lock': 'x\n'});
+ out = sub(f); assert.equal(out.effective, 'full'); assert.equal(out.reason, 'shared-config-changed');
+});
 test('an unknown kind runs the full suite', t => {
  const f = fixture(t, {'a.py': 'y\n'});
  assert.equal(select('ruby', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f).effective, 'full');
