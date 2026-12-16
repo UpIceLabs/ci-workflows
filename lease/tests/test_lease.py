@@ -109,13 +109,12 @@ def test_release_after_reclaim_does_not_remove_the_new_holders_lock(lock):
 def test_release_refuses_when_the_directory_was_swapped(lock):
     clock = Clock()
     mine, _, _ = take(lock, "a", clock)
-    saved = dict(mine)
-    for child in lock.iterdir():
-        child.unlink()
-    lock.rmdir()
-    lock.mkdir()
-    (lock / lease.LEASE_FILE).write_text(json.dumps(saved))  # same id, different inode
-    assert lease.release(lock, saved["lease_id"]) is False
+    # Same lease id but recorded for another directory. Inode numbers are reused by some
+    # filesystems after rmdir+mkdir, so the swap is written in directly instead of recreated.
+    swapped = dict(mine, lock_ino=mine["lock_ino"] + 1)
+    (lock / lease.LEASE_FILE).write_text(json.dumps(swapped))
+    assert lease.release(lock, mine["lease_id"]) is False
+    assert lock.exists()
 
 
 def test_renew_extends_only_our_lease(lock):
