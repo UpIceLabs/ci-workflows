@@ -1,0 +1,54 @@
+name: Resource lease
+description: >-
+  Take or release a named lease on a shared resource of a self-hosted runner, with a bounded
+  wait, a ttl, takeover of an expired lease, and a receipt. Run `acquire` before the work and
+  `release` in a later step with `if: always()`.
+inputs:
+  mode:
+    description: acquire or release
+    required: true
+  resource:
+    description: Name of the shared resource, for example dev-database or runner-disk
+    required: true
+  ttl-seconds:
+    description: Lease length. Set it above the job timeout. At most 21600.
+    default: "3600"
+  wait-seconds:
+    description: Longest wait for a held lease. The step fails after it. At most 21600.
+    default: "900"
+  root:
+    description: Directory on the runner that holds the lock directories
+    default: ""
+outputs:
+  receipt:
+    description: Path of the receipt file (one JSON line per call)
+    value: ${{ steps.run.outputs.receipt }}
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        LEASE_MODE: ${{ inputs.mode }}
+        LEASE_RESOURCE: ${{ inputs.resource }}
+        LEASE_TTL: ${{ inputs.ttl-seconds }}
+        LEASE_WAIT: ${{ inputs.wait-seconds }}
+        LEASE_ROOT: ${{ inputs.root }}
+      run: |
+        set -euo pipefail
+        case "$LEASE_MODE" in acquire|release) ;; *) echo "lease: mode must be acquire or release" >&2; exit 2 ;; esac
+        if ! [[ "$LEASE_RESOURCE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+          if [ "$LEASE_MODE" = release ]; then echo "::warning::lease release skipped: invalid resource name" >&2; exit 0; fi
+          echo "lease: resource must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}" >&2; exit 2
+        fi
+        receipt="${RUNNER_TEMP:?}/lease-receipts/${LEASE_RESOURCE}.jsonl"
+        idfile="${RUNNER_TEMP}/lease-receipts/${LEASE_RESOURCE}.id"
+        mkdir -p "${RUNNER_TEMP}/lease-receipts"
+        echo "receipt=$receipt" >> "$GITHUB_OUTPUT"
+        args=(--resource "$LEASE_RESOURCE" --id-file "$idfile" --receipt "$receipt")
+        [ -z "$LEASE_ROOT" ] || args+=(--root "$LEASE_ROOT")
+        if [ "$LEASE_MODE" = acquire ]; then args+=(--ttl "$LEASE_TTL" --wait "$LEASE_WAIT"); fi
+        status=0
+        python3 "$GITHUB_ACTION_PATH/lease.py" "$LEASE_MODE" "${args[@]}" || status=$?
+        { echo "### Lease $LEASE_MODE: $LEASE_RESOURCE (exit $status)"; echo '```'; tail -n 3 "$receipt" 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"

@@ -342,3 +342,39 @@ opt-level = 2
  assert.equal(failed.status,101,failed.stdout+failed.stderr);
  assert.match(failed.stdout,/test result: FAILED/);
 });
+
+test('lease action passes inputs through env, never into the script text, and has both modes', () => {
+ const action = read('lease/action.yml');
+ const step = action.runs.steps[0];
+ assert.doesNotMatch(step.run, /\$\{\{/);
+ assert.match(step.run, /acquire\|release/);
+ for (const key of ['LEASE_MODE','LEASE_RESOURCE','LEASE_TTL','LEASE_WAIT','LEASE_ROOT']) assert.ok(step.env[key], key);
+ assert.equal(action.inputs.mode.required, true);
+ assert.equal(action.inputs.resource.required, true);
+ assert.equal(Number(action.inputs['wait-seconds'].default) > 0, true);
+});
+
+test('lease action validates the resource name before touching any path, and release never fails', t => {
+ const step = read('lease/action.yml').runs.steps[0];
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lease-action-'));
+ t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+ const run = (mode, resource) => {
+  const out = path.join(dir, 'out'), summary = path.join(dir, 'summary');
+  fs.writeFileSync(out, ''); fs.writeFileSync(summary, '');
+  const result = spawnSync('bash', ['-e','-o','pipefail','-c',step.run], {encoding:'utf8', env:{...process.env,
+   LEASE_MODE:mode, LEASE_RESOURCE:resource, LEASE_TTL:'60', LEASE_WAIT:'0', LEASE_ROOT:path.join(dir,'root'),
+   RUNNER_TEMP:dir, GITHUB_OUTPUT:out, GITHUB_STEP_SUMMARY:summary, GITHUB_ACTION_PATH:path.join(root,'lease')}});
+  return {...result, out:fs.readFileSync(out,'utf8'), summary:fs.readFileSync(summary,'utf8')};
+ };
+ for (const bad of ['../x', 'a/b', '', '-a', 'a b', 'x'.repeat(65)]) {
+  const release = run('release', bad);
+  assert.equal(release.status, 0, bad + release.stderr);
+  assert.match(release.stderr, /::warning::/);
+  assert.equal(release.out + release.summary, '', 'no receipt path built for ' + bad);
+  const acquire = run('acquire', bad);
+  assert.equal(acquire.status, 2, bad);
+  assert.equal(acquire.out + acquire.summary, '');
+ }
+ assert.equal(run('acquire', 'ok-name').status, 0);
+ assert.equal(run('release', 'ok-name').status, 0);
+});
