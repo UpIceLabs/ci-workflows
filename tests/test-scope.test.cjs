@@ -6,21 +6,24 @@ const os = require('node:os');
 const {spawnSync} = require('node:child_process');
 const yaml = require('../reachability/node_modules/js-yaml');
 const dirAction = path.resolve(__dirname, '../test-scope');
+const GIT_ENV = {...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'};
 const git = (cwd, ...args) => {
- const r = spawnSync('git', ['-c','user.email=t@example.com','-c','user.name=t','-c','commit.gpgsign=false',...args], {cwd, encoding:'utf8'});
+ const r = spawnSync('git', ['-c','user.email=t@example.com','-c','user.name=t','-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null',...args], {cwd, encoding:'utf8', env: GIT_ENV});
  assert.equal(r.status, 0, r.stderr);
  return r.stdout.trim();
 };
-function fixture(t, change) {
+function fixture(t, change, moves = {}, seed = {}) {
  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-'));
  t.after(() => fs.rmSync(base, {recursive:true, force:true}));
  const origin = path.join(base, 'origin'); fs.mkdirSync(origin);
  git(origin, 'init', '-q', '-b', 'main', '--template=');
  fs.writeFileSync(path.join(origin, 'a.py'), 'x = 1\n');
+ for (const [n, body] of Object.entries(seed)) { fs.mkdirSync(path.dirname(path.join(origin, n)), {recursive:true}); fs.writeFileSync(path.join(origin, n), body); }
  git(origin, 'add', '.'); git(origin, 'commit', '-qm', 'base');
  const baseSha = git(origin, 'rev-parse', 'HEAD');
  const work = path.join(base, 'work');
  git(base, 'clone', '-q', '--template=', origin, work);
+ for (const [from, to] of Object.entries(moves)) { fs.mkdirSync(path.dirname(path.join(work, to)), {recursive:true}); git(work, 'mv', from, to); }
  for (const [name, body] of Object.entries(change)) {
   fs.mkdirSync(path.dirname(path.join(work, name)), {recursive:true});
   fs.writeFileSync(path.join(work, name), body);
@@ -31,7 +34,7 @@ function fixture(t, change) {
 const bash = (script, env, cwd, temp) => {
  const out = path.join(temp, 'output'); fs.writeFileSync(out, '');
  const r = spawnSync('bash', [path.join(dirAction, script)], {cwd, encoding:'utf8',
-  env: {PATH: process.env.PATH, HOME: process.env.HOME, RUNNER_TEMP: temp, GITHUB_OUTPUT: out, TOKEN: 'x', ...env}});
+  env: {PATH: process.env.PATH, HOME: process.env.HOME, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', RUNNER_TEMP: temp, GITHUB_OUTPUT: out, TOKEN: 'x', ...env}});
  const outputs = Object.fromEntries(fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map(l => l.split(/=(.*)/s).slice(0, 2)));
  return {...r, outputs};
 };
@@ -115,6 +118,22 @@ test('a working-directory below the root gets names relative to it; outside chan
  out = sub(f); assert.equal(out.effective, 'full'); assert.equal(out.reason, 'outside-working-directory');
  f = fixture(t, {'pkg/a.py': 'y\n', 'pkg/poetry.lock': 'x\n'});
  out = sub(f); assert.equal(out.effective, 'full'); assert.equal(out.reason, 'shared-config-changed');
+});
+test('renames are listed as delete plus add, so the old path is still seen', t => {
+ const sub = (f, kind = 'python') => select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, {...f, work: path.join(f.work, 'pkg')});
+ // a move from outside the working directory into it
+ let f = fixture(t, {}, {'other.py': 'pkg/other.py'}, {'other.py': 'import os\n# moved file with enough content to be a rename\nx = 1\ny = 2\n'});
+ let out = sub(f);
+ assert.equal(out.effective, 'full'); assert.equal(out.reason, 'outside-working-directory');
+ // shared config moved away: the old path must still trigger the full suite
+ for (const [kind, file] of [['python', 'poetry.lock'], ['node', 'yarn.lock'], ['python', 'pyproject.toml']]) {
+  f = fixture(t, {}, {[file]: `moved/${file}`}, {[file]: `# ${file}\nkeep=1\nmore=2\nlines=3\n`});
+  out = select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
+  assert.equal(out.effective, 'full', file); assert.equal(out.reason, 'shared-config-changed', file);
+ }
+ f = fixture(t, {}, {'.github/workflows/ci.yml': 'ci.yml'}, {'.github/workflows/ci.yml': 'on: push\njobs: {}\n# padding for rename detection\n'});
+ out = select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
+ assert.equal(out.effective, 'full'); assert.equal(out.reason, 'shared-config-changed');
 });
 test('an unknown kind runs the full suite', t => {
  const f = fixture(t, {'a.py': 'y\n'});

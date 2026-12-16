@@ -17,7 +17,7 @@ if [ "$want" = "changed" ]; then
   header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN:-}" | base64 | tr -d '\n')"
   if [ -z "${BASE_SHA:-}" ]; then reason="no-base-sha"
   elif ! git -c "http.extraheader=$header" fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null; then reason="base-fetch-failed"
-  elif ! git -c core.quotepath=off diff --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.z" 2>/dev/null; then reason="diff-failed"
+  elif ! git -c core.quotepath=off diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.z" 2>/dev/null; then reason="diff-failed"
   else
     prefix=$(git rev-parse --show-prefix 2>/dev/null)  # working-directory relative to the repository root
     tr '\0' '\n' < "$RUNNER_TEMP/changed-files.z" > "$RUNNER_TEMP/changed-files.txt"
