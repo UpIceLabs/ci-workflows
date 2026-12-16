@@ -74,6 +74,26 @@ Reusable workflows:
   `CI_RUNNER`, so the reaper does not queue behind the runs it reaps),
   `timeout-minutes` (default 5).
 
+### Test scope action
+
+`test-scope/` is a composite Action that runs a test command changed-first. With `scope: auto`
+a `pull_request` run executes only what the diff against the PR base touches; every other event
+(`merge_group`, `push`, `schedule`, `workflow_dispatch`) runs `full-command`. `scope: full`
+always runs everything. It falls open to the full command when the base SHA is missing, the fetch
+or diff fails, the diff is empty, the value or `kind` is unknown, a dependency, lockfile,
+test-config or `.github/` file changed, or no safe selection exists. Selection: `kind: python`
+runs changed test files plus test files naming a changed module, only when every changed file is
+`.py`; `kind: node` uses `vitest related` or `jest --findRelatedTests` when `package.json` declares
+one (`exec-prefix` says how to run a local binary). `changed-command` replaces the default selection
+(the file list path is in `$CHANGED_FILES`). It always writes and uploads `test-scope-receipt-*`
+(`test-scope-receipt/v1`: event, requested, effective, reason, changed file count, outcome); the
+upload cannot fail the job. The reusable node and python gates call it in a later change.
+
+```yaml
+- uses: UpIceLabs/ci-workflows/test-scope@REVIEWED_COMMIT_SHA
+  with: {kind: python, full-command: python -m pytest -q}
+```
+
 ### Migration to canonical gates
 
 Existing callers pinned to old revisions remain unchanged. Before updating the
