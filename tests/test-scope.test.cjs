@@ -119,21 +119,25 @@ test('a working-directory below the root gets names relative to it; outside chan
  f = fixture(t, {'pkg/a.py': 'y\n', 'pkg/poetry.lock': 'x\n'});
  out = sub(f); assert.equal(out.effective, 'full'); assert.equal(out.reason, 'shared-config-changed');
 });
-test('renames are listed as delete plus add, so the old path is still seen', t => {
- const sub = (f, kind = 'python') => select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, {...f, work: path.join(f.work, 'pkg')});
- // a move from outside the working directory into it
- let f = fixture(t, {}, {'other.py': 'pkg/other.py'}, {'other.py': 'import os\n# moved file with enough content to be a rename\nx = 1\ny = 2\n'});
- let out = sub(f);
- assert.equal(out.effective, 'full'); assert.equal(out.reason, 'outside-working-directory');
- // shared config moved away: the old path must still trigger the full suite
- for (const [kind, file] of [['python', 'poetry.lock'], ['node', 'yarn.lock'], ['python', 'pyproject.toml']]) {
-  f = fixture(t, {}, {[file]: `moved/${file}`}, {[file]: `# ${file}\nkeep=1\nmore=2\nlines=3\n`});
-  out = select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
+// Destination names deliberately do not match the shared-config rule: only the OLD path can trigger it.
+const RENAMED_AWAY = [['python', 'poetry.lock'], ['node', 'yarn.lock'], ['python', 'pyproject.toml'], ['node', 'package.json'], ['node', 'pnpm-lock.yaml']];
+for (const [kind, file] of RENAMED_AWAY) {
+ test(`rename: ${file} moved away falls open (${kind})`, t => {
+  const f = fixture(t, {}, {[file]: `moved/${file}.old`}, {[file]: `# ${file}\nkeep=1\nmore=2\nlines=3\n`});
+  assert.doesNotMatch(`moved/${file}.old`, /(^|\/)(poetry\.lock|yarn\.lock|pyproject\.toml|package\.json|pnpm-lock\.yaml)$/);
+  const out = select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
   assert.equal(out.effective, 'full', file); assert.equal(out.reason, 'shared-config-changed', file);
- }
- f = fixture(t, {}, {'.github/workflows/ci.yml': 'ci.yml'}, {'.github/workflows/ci.yml': 'on: push\njobs: {}\n# padding for rename detection\n'});
- out = select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
- assert.equal(out.effective, 'full'); assert.equal(out.reason, 'shared-config-changed');
+ });
+}
+test('rename: a workflow moved out of .github falls open', t => {
+ const f = fixture(t, {}, {'.github/workflows/ci.yml': 'ci.yml.old'}, {'.github/workflows/ci.yml': 'on: push\njobs: {}\n# padding for rename detection\n'});
+ const out = select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
+ assert.equal(out.effective, 'full', 'workflow'); assert.equal(out.reason, 'shared-config-changed', 'workflow');
+});
+test('rename: a move from outside the working directory into it falls open', t => {
+ const f = fixture(t, {}, {'other.py': 'pkg/other.py'}, {'other.py': 'import os\n# moved file with enough content to be a rename\nx = 1\ny = 2\n'});
+ const out = select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, {...f, work: path.join(f.work, 'pkg')});
+ assert.equal(out.effective, 'full', 'move into working directory'); assert.equal(out.reason, 'outside-working-directory');
 });
 test('an unknown kind runs the full suite', t => {
  const f = fixture(t, {'a.py': 'y\n'});
