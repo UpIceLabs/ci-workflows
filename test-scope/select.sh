@@ -17,14 +17,23 @@ if [ "$want" = "changed" ]; then
   header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN:-}" | base64 | tr -d '\n')"
   if [ -z "${BASE_SHA:-}" ]; then reason="no-base-sha"
   elif ! git -c "http.extraheader=$header" fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null; then reason="base-fetch-failed"
-  elif ! git -c core.quotepath=off diff --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.z" 2>/dev/null; then reason="diff-failed"
+  elif ! git -c core.quotepath=off diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.z" 2>/dev/null; then reason="diff-failed"
   else
+    prefix=$(git rev-parse --show-prefix 2>/dev/null)  # working-directory relative to the repository root
     tr '\0' '\n' < "$RUNNER_TEMP/changed-files.z" > "$RUNNER_TEMP/changed-files.txt"
     changed=$(wc -l < "$RUNNER_TEMP/changed-files.txt" | tr -d ' ')
     if [ "$(tr -cd '\0' < "$RUNNER_TEMP/changed-files.z" | wc -c | tr -d ' ')" != "$changed" ]; then reason="unsafe-filename"
     elif [ "$changed" -eq 0 ]; then reason="empty-diff"
-    elif grep -Eq "$shared" "$RUNNER_TEMP/changed-files.txt"; then reason="shared-config-changed"
-    else effective=changed; fi
+    elif [ -n "$prefix" ] && awk -v p="$prefix" 'index($0, p) != 1 { bad = 1 } END { exit !bad }' "$RUNNER_TEMP/changed-files.txt"; then
+      reason="outside-working-directory"   # a change outside the directory the tests run in may affect them
+    else
+      if [ -n "$prefix" ]; then            # names relative to the directory the tests run in
+        while IFS= read -r -d '' f; do printf '%s\0' "${f#"$prefix"}"; done < "$RUNNER_TEMP/changed-files.z" > "$RUNNER_TEMP/changed-files.rel"
+        mv "$RUNNER_TEMP/changed-files.rel" "$RUNNER_TEMP/changed-files.z"
+        tr '\0' '\n' < "$RUNNER_TEMP/changed-files.z" > "$RUNNER_TEMP/changed-files.txt"
+      fi
+      if grep -Eq "$shared" "$RUNNER_TEMP/changed-files.txt"; then reason="shared-config-changed"; else effective=changed; fi
+    fi
   fi
 fi
 { echo "effective=$effective"; echo "reason=$reason"; echo "changed=$changed"; } >> "$GITHUB_OUTPUT"

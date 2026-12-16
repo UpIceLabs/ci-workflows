@@ -6,21 +6,24 @@ const os = require('node:os');
 const {spawnSync} = require('node:child_process');
 const yaml = require('../reachability/node_modules/js-yaml');
 const dirAction = path.resolve(__dirname, '../test-scope');
+const GIT_ENV = {...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'};
 const git = (cwd, ...args) => {
- const r = spawnSync('git', ['-c','user.email=t@example.com','-c','user.name=t','-c','commit.gpgsign=false',...args], {cwd, encoding:'utf8'});
+ const r = spawnSync('git', ['-c','user.email=t@example.com','-c','user.name=t','-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null',...args], {cwd, encoding:'utf8', env: GIT_ENV});
  assert.equal(r.status, 0, r.stderr);
  return r.stdout.trim();
 };
-function fixture(t, change) {
+function fixture(t, change, moves = {}, seed = {}) {
  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-'));
  t.after(() => fs.rmSync(base, {recursive:true, force:true}));
  const origin = path.join(base, 'origin'); fs.mkdirSync(origin);
  git(origin, 'init', '-q', '-b', 'main', '--template=');
  fs.writeFileSync(path.join(origin, 'a.py'), 'x = 1\n');
+ for (const [n, body] of Object.entries(seed)) { fs.mkdirSync(path.dirname(path.join(origin, n)), {recursive:true}); fs.writeFileSync(path.join(origin, n), body); }
  git(origin, 'add', '.'); git(origin, 'commit', '-qm', 'base');
  const baseSha = git(origin, 'rev-parse', 'HEAD');
  const work = path.join(base, 'work');
  git(base, 'clone', '-q', '--template=', origin, work);
+ for (const [from, to] of Object.entries(moves)) { fs.mkdirSync(path.dirname(path.join(work, to)), {recursive:true}); git(work, 'mv', from, to); }
  for (const [name, body] of Object.entries(change)) {
   fs.mkdirSync(path.dirname(path.join(work, name)), {recursive:true});
   fs.writeFileSync(path.join(work, name), body);
@@ -31,7 +34,7 @@ function fixture(t, change) {
 const bash = (script, env, cwd, temp) => {
  const out = path.join(temp, 'output'); fs.writeFileSync(out, '');
  const r = spawnSync('bash', [path.join(dirAction, script)], {cwd, encoding:'utf8',
-  env: {PATH: process.env.PATH, HOME: process.env.HOME, RUNNER_TEMP: temp, GITHUB_OUTPUT: out, TOKEN: 'x', ...env}});
+  env: {PATH: process.env.PATH, HOME: process.env.HOME, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', RUNNER_TEMP: temp, GITHUB_OUTPUT: out, TOKEN: 'x', ...env}});
  const outputs = Object.fromEntries(fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map(l => l.split(/=(.*)/s).slice(0, 2)));
  return {...r, outputs};
 };
@@ -101,6 +104,40 @@ test('source files that only resemble lockfiles still narrow', t => {
   const f = fixture(t, {[file]: 'y\n'});
   assert.equal(select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f).effective, 'changed', file);
  }
+});
+test('a working-directory below the root gets names relative to it; outside changes fall open', t => {
+ const sub = (f, env) => select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha, ...env}, {...f, work: path.join(f.work, 'pkg')});
+ let f = fixture(t, {'pkg/a.py': 'y\n', 'pkg/x/test_b.py': 'y\n'});
+ let out = sub(f);
+ assert.equal(out.effective, 'changed'); assert.equal(out.changed, '2');
+ assert.deepEqual(fs.readFileSync(path.join(f.temp, 'changed-files.txt'), 'utf8').trim().split('\n').sort(), ['a.py', 'x/test_b.py']);
+ assert.deepEqual(fs.readFileSync(path.join(f.temp, 'changed-files.z'), 'utf8').split('\0').filter(Boolean).sort(), ['a.py', 'x/test_b.py']);
+ f = fixture(t, {'pkg/a.py': 'y\n', 'other.py': 'y\n'});
+ out = sub(f); assert.equal(out.effective, 'full'); assert.equal(out.reason, 'outside-working-directory');
+ f = fixture(t, {'pkg/a.py': 'y\n', 'pkg-extra/b.py': 'y\n'});   // sibling sharing the prefix text is outside
+ out = sub(f); assert.equal(out.effective, 'full'); assert.equal(out.reason, 'outside-working-directory');
+ f = fixture(t, {'pkg/a.py': 'y\n', 'pkg/poetry.lock': 'x\n'});
+ out = sub(f); assert.equal(out.effective, 'full'); assert.equal(out.reason, 'shared-config-changed');
+});
+// Destination names deliberately do not match the shared-config rule: only the OLD path can trigger it.
+const RENAMED_AWAY = [['python', 'poetry.lock'], ['node', 'yarn.lock'], ['python', 'pyproject.toml'], ['node', 'package.json'], ['node', 'pnpm-lock.yaml']];
+for (const [kind, file] of RENAMED_AWAY) {
+ test(`rename: ${file} moved away falls open (${kind})`, t => {
+  const f = fixture(t, {}, {[file]: `moved/${file}.old`}, {[file]: `# ${file}\nkeep=1\nmore=2\nlines=3\n`});
+  assert.doesNotMatch(`moved/${file}.old`, /(^|\/)(poetry\.lock|yarn\.lock|pyproject\.toml|package\.json|pnpm-lock\.yaml)$/);
+  const out = select(kind, {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
+  assert.equal(out.effective, 'full', file); assert.equal(out.reason, 'shared-config-changed', file);
+ });
+}
+test('rename: a workflow moved out of .github falls open', t => {
+ const f = fixture(t, {}, {'.github/workflows/ci.yml': 'ci.yml.old'}, {'.github/workflows/ci.yml': 'on: push\njobs: {}\n# padding for rename detection\n'});
+ const out = select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, f);
+ assert.equal(out.effective, 'full', 'workflow'); assert.equal(out.reason, 'shared-config-changed', 'workflow');
+});
+test('rename: a move from outside the working directory into it falls open', t => {
+ const f = fixture(t, {}, {'other.py': 'pkg/other.py'}, {'other.py': 'import os\n# moved file with enough content to be a rename\nx = 1\ny = 2\n'});
+ const out = select('python', {SCOPE:'auto', EVENT:'pull_request', BASE_SHA:f.baseSha}, {...f, work: path.join(f.work, 'pkg')});
+ assert.equal(out.effective, 'full', 'move into working directory'); assert.equal(out.reason, 'outside-working-directory');
 });
 test('an unknown kind runs the full suite', t => {
  const f = fixture(t, {'a.py': 'y\n'});
