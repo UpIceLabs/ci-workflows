@@ -31,7 +31,8 @@ Reusable workflows:
   declare Ruff and pytest in the default dev dependencies. Otherwise install
   existing requirements and project dev extra plus pinned tools. Enabled tests
   fail when no tests are collected. Inputs: `python-version`, `working-directory`,
-  `run-lint`, `run-tests`, `runs-on`, `timeout-minutes` (default 15).
+  `run-lint`, `run-tests`, `test-scope`, `changed-test-command`, `runs-on`, `timeout-minutes` (default 15).
+  See [Test scope](#test-scope).
 - `rust-gates.yml` runs `cargo test --workspace --locked` with the runner's
   Rust toolchain. Choose a runner with Cargo, rustc, rustdoc and required
   system libraries. Set `working-directory` to the workspace root containing
@@ -57,7 +58,7 @@ Reusable workflows:
   hash and commit, with dependency-matched restore). Missing enabled scripts fail.
   Set `use-npm: true` for npm ci with a committed package-lock.json instead.
   This skips pnpm setup and keys both caches on the npm lockfile.
-  Inputs: `use-npm`, `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `runs-on`, `timeout-minutes` (default 15).
+  Inputs: `use-npm`, `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `test-scope`, `changed-test-command`, `runs-on`, `timeout-minutes` (default 15). See [Test scope](#test-scope).
 - `stuck-run-reaper.yml` (report only, read-only permissions everywhere) and
   `stuck-run-reaper-cancel.yml` (reports and cancels; the only workflow requesting
   `actions: write`, so only callers that choose it grant that permission). Both
@@ -73,6 +74,23 @@ Reusable workflows:
   self-hosted runner such as `'["self-hosted","auditor"]'`; deliberately not
   `CI_RUNNER`, so the reaper does not queue behind the runs it reaps),
   `timeout-minutes` (default 5).
+
+### Test scope
+
+`node-gates.yml` and `python-gates.yml` take `test-scope` (default `auto`). With `auto`,
+a `pull_request` run tests only what the diff against the PR base touches (changed
+first); every other event (`merge_group`, `push`, `schedule`, `workflow_dispatch`) runs the
+full suite. `full` always runs everything. The gate falls open to the full suite when the
+base SHA is missing, the fetch or diff fails, the diff is empty, the value is unknown, a
+dependency, lockfile, test-config or `.github/` file changed, or no safe selection exists.
+Selection: Python runs changed test files plus test files naming a changed module (only
+when every changed file is `.py`); Node uses `vitest related` or `jest --findRelatedTests`
+when the project declares one. `changed-test-command` replaces the default selection (the
+file list path is in `$CHANGED_FILES`). Each gate uploads `test-scope-receipt-*`
+(`test-scope-receipt/v1`: event, requested, effective, reason, changed file count, outcome).
+A caller proves the full-suite path by calling the gate with `test-scope: auto` from a
+workflow that also triggers on `merge_group`, `push` or `schedule`; the fleet audit
+(`ci_guard_audit.py`) checks exactly that, statically, against a pinned revision.
 
 ### Migration to canonical gates
 

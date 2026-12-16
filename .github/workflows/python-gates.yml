@@ -6,6 +6,8 @@ on:
       working-directory: {type: string, default: "."}
       run-lint: {type: boolean, default: true}
       run-tests: {type: boolean, default: true}
+      test-scope: {type: string, default: "auto", description: "auto = changed tests on pull_request, full suite on every other event; full = always full. Any failure to compute the diff falls open to full."}
+      changed-test-command: {type: string, default: "", description: "Optional command for the changed scope; the file list path is in $CHANGED_FILES. Empty = built-in default, no usable default = full suite."}
       runs-on: {type: string, default: ""}
       timeout-minutes: {type: number, default: 15}
 permissions: {contents: read}
@@ -31,4 +33,87 @@ jobs:
             uv pip install ruff==0.14.1 pytest==8.4.2
           fi
       - {name: Lint (ruff), if: "${{ inputs.run-lint }}", run: ruff check .}
-      - {name: Test (pytest), if: "${{ inputs.run-tests }}", run: python -m pytest -q}
+      - name: Select test scope
+        id: scope
+        if: ${{ inputs.run-tests }}
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.test-scope }}
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TOKEN: ${{ github.token }}
+        run: |
+          # changed on pull_request, full on every other event. Any doubt falls open to full.
+          effective=full; reason=""; changed=0
+          : > "$RUNNER_TEMP/changed-files.txt"
+          case "$REQUESTED" in
+            auto) if [ "$EVENT" = "pull_request" ]; then want=changed; else want=full; reason="event-$EVENT"; fi ;;
+            full) want=full; reason="requested-full" ;;
+            *) want=full; reason="unknown-test-scope" ;;
+          esac
+          if [ "$want" = "changed" ]; then
+            if [ -z "$BASE_SHA" ]; then reason="no-base-sha"
+            elif ! git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null; then reason="base-fetch-failed"
+            elif ! git diff --name-only "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.txt" 2>/dev/null; then reason="diff-failed"
+            else
+              changed=$(wc -l < "$RUNNER_TEMP/changed-files.txt" | tr -d ' ')
+              if [ "$changed" -eq 0 ]; then reason="empty-diff"
+              elif grep -Eq '(^|/)(requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|tox\.ini|pytest\.ini|conftest\.py|uv\.lock|poetry\.lock|Pipfile(\.lock)?)$|^\.github/' "$RUNNER_TEMP/changed-files.txt"; then reason="shared-config-changed"
+              else effective=changed; fi
+            fi
+          fi
+          { echo "effective=$effective"; echo "reason=$reason"; echo "changed=$changed"; } >> "$GITHUB_OUTPUT"
+          echo "test-scope: requested=$REQUESTED effective=$effective reason=${reason:-none} changed=$changed"
+      - name: Test (pytest)
+        id: tests
+        if: ${{ inputs.run-tests }}
+        shell: bash
+        env:
+          EFFECTIVE: ${{ steps.scope.outputs.effective }}
+          CHANGED_COMMAND: ${{ inputs.changed-test-command }}
+        run: |
+          if [ "$EFFECTIVE" = "changed" ]; then
+            export CHANGED_FILES="$RUNNER_TEMP/changed-files.txt"
+            if [ -n "$CHANGED_COMMAND" ]; then bash -c "$CHANGED_COMMAND"; exit $?; fi
+            # Only python changes narrow the run: changed test files, plus test files naming a changed module.
+            if ! grep -Evq '\.py$' "$CHANGED_FILES"; then
+              selected=$(mktemp)
+              grep -E '(^|/)(test_[^/]*|[^/]*_test)\.py$' "$CHANGED_FILES" | while read -r f; do [ -f "$f" ] && echo "$f"; done >> "$selected"
+              for src in $(grep -E '\.py$' "$CHANGED_FILES" | grep -Ev '(^|/)(test_[^/]*|[^/]*_test)\.py$'); do
+                mod=$(basename "$src" .py)
+                grep -rlwF --include='*.py' "$mod" . 2>/dev/null | grep -E '(^|/)(test_[^/]*|[^/]*_test)\.py$' >> "$selected" || true
+              done
+              sort -u "$selected" -o "$selected"
+              if [ -s "$selected" ]; then
+                python -m pytest -q $(cat "$selected"); exit $?
+              fi
+            fi
+            echo "test-scope: no safe changed selection, running the full suite"
+          fi
+          python -m pytest -q
+      - name: Write test-scope receipt
+        id: rcpt
+        if: ${{ always() }}
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.test-scope }}
+          EFFECTIVE: ${{ steps.scope.outputs.effective }}
+          REASON: ${{ steps.scope.outputs.reason }}
+          CHANGED: ${{ steps.scope.outputs.changed }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          RUN_TESTS: ${{ inputs.run-tests }}
+          OUTCOME: ${{ steps.tests.outcome }}
+          WORKDIR: ${{ inputs.working-directory }}
+        run: |
+          clean() { printf '%s' "${1//[^A-Za-z0-9._\/-]/_}"; }
+          printf '{"schema":"test-scope-receipt/v1","repository":"%s","sha":"%s","event":"%s","requested":"%s","effective":"%s","reason":"%s","changed_files":%s,"tests_enabled":"%s","tests_outcome":"%s"}\n' \
+            "$(clean "$REPO")" "$(clean "$SHA")" "$(clean "$EVENT")" "$(clean "$REQUESTED")" "$(clean "${EFFECTIVE:-full}")" "$(clean "$REASON")" "${CHANGED:-0}" "$(clean "$RUN_TESTS")" "$(clean "$OUTCOME")" > "$RUNNER_TEMP/test-scope-receipt.json"
+          cat "$RUNNER_TEMP/test-scope-receipt.json"
+          echo "key=$(printf '%s' "$WORKDIR" | tr -c 'A-Za-z0-9._-' '_')" >> "$GITHUB_OUTPUT"
+      - name: Upload test-scope receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true
+        with: {name: "test-scope-receipt-python-${{ steps.rcpt.outputs.key }}", path: "${{ runner.temp }}/test-scope-receipt.json", retention-days: 14, if-no-files-found: ignore}

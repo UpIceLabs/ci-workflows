@@ -185,10 +185,11 @@ test('npm fixture requires a valid lock and enabled scripts', () => {
  }
 });
 
-test('canonical gates fit 35 lines and keep cache/install/check contracts', () => {
+test('canonical gates stay small (secret scan 35 lines; node and python 120 with the test-scope logic) and keep cache/install/check contracts', () => {
  const [node, python, secret] = ['node-gates', 'python-gates', 'secret-scan'].map(name => {
   const file = `.github/workflows/${name}.yml`;
-  assert.ok(fs.readFileSync(path.join(root, file), 'utf8').trimEnd().split('\n').length <= 35, file);
+  const cap = name === 'secret-scan' ? 35 : 120;
+  assert.ok(fs.readFileSync(path.join(root, file), 'utf8').trimEnd().split('\n').length <= cap, file);
   return read(file);
  });
  assert.equal(node.on.workflow_call.inputs['node-version'].default, '24');
@@ -216,14 +217,16 @@ test('canonical gates fit 35 lines and keep cache/install/check contracts', () =
   const step = n.find(s => s.name === name);
   assert.equal(node.on.workflow_call.inputs[`run-${input}`].default, true);
   assert.equal(step.if, '${{ inputs.run-' + input + ' }}');
-  assert.equal(step.run, command.replace(/^pnpm/, () => pm));
+  // Test runs through the test-scope logic; its full-suite path is the last command.
+  if (name === 'Test') assert.equal(step.run.trim().split('\n').at(-1), '$PM test');
+  else assert.equal(step.run, command.replace(/^pnpm/, () => pm));
  }
  const p = python.jobs.gates.steps;
  const uv = p.find(s => s.uses?.startsWith('astral-sh/setup-uv@'));
  assert.equal(uv.with['enable-cache'], true);
  assert.equal(uv.with['activate-environment'], true);
  assert.match(p.find(s => s.name === 'Install').run, /uv sync --locked --active/);
- assert.equal(p.find(s => s.name === 'Test (pytest)').run, 'python -m pytest -q');
+ assert.equal(p.find(s => s.name === 'Test (pytest)').run.trim().split('\n').at(-1), 'python -m pytest -q');
  const scan = secret.jobs.scan;
  assert.equal(scan.if, undefined);
  assert.equal(scan.steps[0].with['fetch-depth'], 0);
