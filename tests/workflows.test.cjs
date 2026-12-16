@@ -46,7 +46,7 @@ test('composite Action pins dependencies and disables npm lifecycle scripts', ()
 test('Python fails on zero tests and failing tests, passes real success', t => {
  const step = read('.github/workflows/python-gates.yml').jobs.gates.steps.find(s => s.name === 'Test (pytest)');
  // Hosted CI installs dependencies; execute the actual workflow test command here.
- const command = step.run.trim().split('\n').at(-1);
+ const command = step.with['full-command'];  // the full-suite path the test-scope action runs
  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-python-proof-'));
  t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
  const run = () => spawnSync('bash', ['-e','-o','pipefail','-c',command], {cwd:dir,encoding:'utf8',env:{...process.env,PYTEST_DISABLE_PLUGIN_AUTOLOAD:'1'}});
@@ -216,14 +216,24 @@ test('canonical gates fit 35 lines and keep cache/install/check contracts', () =
   const step = n.find(s => s.name === name);
   assert.equal(node.on.workflow_call.inputs[`run-${input}`].default, true);
   assert.equal(step.if, '${{ inputs.run-' + input + ' }}');
-  assert.equal(step.run, command.replace(/^pnpm/, () => pm));
+  if (name === 'Test') {
+   // Test runs through the pinned test-scope action; its full-suite command is the old step command.
+   assert.match(step.uses, /^UpIceLabs\/ci-workflows\/test-scope@[a-f0-9]{40}$/);
+   assert.equal(step.with['full-command'], command.replace(/^pnpm/, () => pm));
+   assert.equal(step.with.kind, 'node'); assert.equal(step.with.scope, '${{ inputs.test-scope }}');
+  } else assert.equal(step.run, command.replace(/^pnpm/, () => pm));
  }
  const p = python.jobs.gates.steps;
  const uv = p.find(s => s.uses?.startsWith('astral-sh/setup-uv@'));
  assert.equal(uv.with['enable-cache'], true);
  assert.equal(uv.with['activate-environment'], true);
  assert.match(p.find(s => s.name === 'Install').run, /uv sync --locked --active/);
- assert.equal(p.find(s => s.name === 'Test (pytest)').run, 'python -m pytest -q');
+ const pyTest = p.find(s => s.name === 'Test (pytest)');
+ assert.match(pyTest.uses, /^UpIceLabs\/ci-workflows\/test-scope@[a-f0-9]{40}$/);
+ assert.deepEqual([pyTest.with.kind, pyTest.with.scope, pyTest.with['full-command']], ['python', '${{ inputs.test-scope }}', 'python -m pytest -q']);
+ assert.equal(python.on.workflow_call.inputs['test-scope'].default, 'auto');
+ assert.equal(node.on.workflow_call.inputs['test-scope'].default, 'auto');
+ assert.equal(node.on.workflow_call.inputs['changed-test-command'], undefined);
  const scan = secret.jobs.scan;
  assert.equal(scan.if, undefined);
  assert.equal(scan.steps[0].with['fetch-depth'], 0);

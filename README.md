@@ -31,7 +31,7 @@ Reusable workflows:
   declare Ruff and pytest in the default dev dependencies. Otherwise install
   existing requirements and project dev extra plus pinned tools. Enabled tests
   fail when no tests are collected. Inputs: `python-version`, `working-directory`,
-  `run-lint`, `run-tests`, `runs-on`, `timeout-minutes` (default 15).
+  `run-lint`, `run-tests`, `test-scope`, `runs-on`, `timeout-minutes` (default 15). See [Test scope action](#test-scope-action).
 - `rust-gates.yml` runs `cargo test --workspace --locked` with the runner's
   Rust toolchain. Choose a runner with Cargo, rustc, rustdoc and required
   system libraries. Set `working-directory` to the workspace root containing
@@ -57,7 +57,7 @@ Reusable workflows:
   hash and commit, with dependency-matched restore). Missing enabled scripts fail.
   Set `use-npm: true` for npm ci with a committed package-lock.json instead.
   This skips pnpm setup and keys both caches on the npm lockfile.
-  Inputs: `use-npm`, `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `runs-on`, `timeout-minutes` (default 15).
+  Inputs: `use-npm`, `node-version`, `pnpm-version`, `working-directory`, `run-lint`, `run-typecheck`, `run-tests`, `run-build`, `test-scope`, `runs-on`, `timeout-minutes` (default 15). See [Test scope action](#test-scope-action).
 - `stuck-run-reaper.yml` (report only, read-only permissions everywhere) and
   `stuck-run-reaper-cancel.yml` (reports and cancels; the only workflow requesting
   `actions: write`, so only callers that choose it grant that permission). Both
@@ -87,7 +87,7 @@ runs changed test files plus test files naming a changed module, only when every
 one (`exec-prefix` says how to run a local binary). `changed-command` replaces the default selection
 (the newline-separated file list path is in `$CHANGED_FILES`, the NUL-separated one in `$CHANGED_FILES_Z`; a file name containing a newline falls open to the full command). It always writes and uploads `test-scope-receipt-*`
 (`test-scope-receipt/v1`: event, requested, effective, reason, changed file count, outcome); the
-upload cannot fail the job. The reusable node and python gates call it in a later change.
+upload cannot fail the job. The reusable node and python gates call it for their test step: `test-scope` (default `auto`) sets `scope`; `full` always runs the whole suite.
 
 ```yaml
 - uses: UpIceLabs/ci-workflows/test-scope@REVIEWED_COMMIT_SHA

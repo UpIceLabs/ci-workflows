@@ -10,6 +10,7 @@ on:
       run-typecheck: {type: boolean, default: true}
       run-tests: {type: boolean, default: true}
       run-build: {type: boolean, default: true}
+      test-scope: {type: string, default: auto}
       runs-on: {type: string, default: ""}
       timeout-minutes: {type: number, default: 15}
 permissions: {contents: read}
@@ -30,5 +31,5 @@ jobs:
       - run: "${{ inputs.use-npm && 'npm ci' || 'pnpm install --frozen-lockfile' }}"
       - {name: Lint, if: "${{ inputs.run-lint }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} run lint"}
       - {name: Typecheck, if: "${{ inputs.run-typecheck }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} run typecheck"}
-      - {name: Test, if: "${{ inputs.run-tests }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} test"}
+      - {name: Test, if: "${{ inputs.run-tests }}", uses: UpIceLabs/ci-workflows/test-scope@a0f3ec6c270a57c9a4a34653538392b117b55076, with: {kind: node, scope: "${{ inputs.test-scope }}", working-directory: "${{ inputs.working-directory }}", full-command: "${{ inputs.use-npm && 'npm' || 'pnpm' }} test", exec-prefix: "${{ inputs.use-npm && 'npx --no-install' || 'pnpm exec' }}"}}
       - {name: Build, if: "${{ inputs.run-build }}", run: "${{ inputs.use-npm && 'npm' || 'pnpm' }} run build"}
