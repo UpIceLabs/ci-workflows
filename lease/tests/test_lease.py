@@ -117,15 +117,19 @@ def test_release_refuses_when_the_directory_was_swapped(lock):
     assert lock.exists()
 
 
-def test_renew_extends_only_our_lease(lock):
+def test_release_refuses_a_lease_with_no_recorded_inode(lock):
     clock = Clock()
-    mine, _, _ = take(lock, "a", clock, ttl=60)
-    clock.t += 50
-    assert lease.renew(lock, mine["lease_id"], 60, now=clock) is True
-    clock.t += 50
-    got, _, _ = take(lock, "b", clock)
-    assert got is None
-    assert lease.renew(lock, "other", 60, now=clock) is False
+    mine, _, _ = take(lock, "a", clock)
+    bare = {k: v for k, v in mine.items() if k != "lock_ino"}
+    (lock / lease.LEASE_FILE).write_text(json.dumps(bare))
+    assert lease.release(lock, mine["lease_id"]) is False
+    assert lock.exists()
+
+
+def test_there_is_no_renew_command():
+    assert not hasattr(lease, "renew")
+    refused = subprocess.run([sys.executable, str(SOURCE), "renew", "--resource", "x"], capture_output=True, text=True)
+    assert refused.returncode == 2
 
 
 @pytest.mark.parametrize("name", ["", "../x", "a/b", "-a", "a b", "x" * 65])
@@ -157,6 +161,21 @@ def test_cli_acquire_fails_when_held_and_release_of_nothing_passes(tmp_path):
     assert json.loads((tmp_path / "r.jsonl").read_text().splitlines()[-1])["event"] == "timeout"
     assert run_cli(tmp_path, "release").returncode == 0  # nothing acquired: always() step stays green
     assert (tmp_path / "root" / "disk.lock").exists()  # and it did not remove the other holder's lock
+
+
+def test_cli_release_with_a_bad_resource_name_warns_and_passes(tmp_path):
+    done = subprocess.run([sys.executable, str(SOURCE), "release", "--resource", "../x",
+                           "--root", str(tmp_path)], capture_output=True, text=True)
+    assert done.returncode == 0
+    assert "::warning::" in done.stderr
+
+
+def test_cli_release_of_a_lease_that_is_not_ours_warns_and_passes(tmp_path):
+    assert run_cli(tmp_path, "acquire", "--ttl", "600", "--wait", "0").returncode == 0
+    (tmp_path / "id").write_text("not-our-lease\n")
+    done = run_cli(tmp_path, "release")
+    assert done.returncode == 0 and "::warning::" in done.stderr
+    assert (tmp_path / "root" / "disk.lock").exists()
 
 
 def test_cli_rejects_a_bad_resource_name(tmp_path):

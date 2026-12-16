@@ -7,9 +7,9 @@ directory made by mkdir, holding lease.json with a holder id, an expiry and a le
   acquire  wait up to --wait seconds. A held lock is taken over only when its expiry has
            passed, and the takeover is logged with the previous holder. Never on age alone
            and never by guessing: a lock without a readable lease.json is never reclaimed.
-  renew    extend the expiry of OUR lease only.
-  release  remove the lock only if it is still our lease (same lease id, same inode).
-           Nothing acquired, or the lease was reclaimed: report it, exit 0, change nothing.
+  release  remove the lock only if it is still our lease (same lease id, same recorded inode;
+           a lease with no recorded inode is not ours). Nothing acquired, not ours, or a bad
+           resource name: warn, exit 0, change nothing. A release step never fails the job.
   status   print the holder.
 
 Every call appends one JSON line to the receipt file. Acquire needs a bounded ttl and a
@@ -86,7 +86,7 @@ def still_ours(lock, lease_id):
         st = os.stat(lock)
     except OSError:
         return False
-    return cur.get("lock_ino") in (None, st.st_ino)
+    return cur.get("lock_ino") == st.st_ino
 
 
 @contextlib.contextmanager
@@ -163,17 +163,6 @@ def acquire(lock, who, ttl, wait, poll=2.0, *, now=time.time, sleep=time.sleep):
         sleep(min(poll, max(0.0, wait - (now() - start))))
 
 
-def renew(lock, lease_id, ttl, *, now=time.time):
-    with guard(lock):
-        cur = read_lease(lock)
-        if cur is None or not still_ours(lock, lease_id):
-            return False
-        t = now()
-        cur.update(expires_at_epoch=t + ttl, expires_at=iso(t + ttl), ttl_s=ttl)
-        atomic_write(lock / LEASE_FILE, json.dumps(cur, sort_keys=True) + "\n")
-        return True
-
-
 def release(lock, lease_id):
     with guard(lock):
         if not lease_id or not still_ours(lock, lease_id):
@@ -184,7 +173,7 @@ def release(lock, lease_id):
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["acquire", "renew", "release", "status"])
+    ap.add_argument("cmd", choices=["acquire", "release", "status"])
     ap.add_argument("--resource", required=True)
     ap.add_argument("--root", default=os.path.expanduser("~/.ci-leases"))
     ap.add_argument("--ttl", type=float, default=3600.0)
@@ -195,6 +184,9 @@ def main(argv):
     try:
         lock = lock_dir(args.root, args.resource)
     except LeaseError as exc:
+        if args.cmd == "release":
+            print("::warning::lease release skipped: %s" % exc, file=sys.stderr)
+            return 0  # a release step must never fail the job
         print("lease: %s" % exc, file=sys.stderr)
         return 2
     idfile = Path(args.id_file) if args.id_file else None
@@ -228,10 +220,6 @@ def main(argv):
                   % (reclaimed.get("holder"), reclaimed.get("expires_at")), file=sys.stderr)
         print(json.dumps(row, sort_keys=True))
         return 0
-    if args.cmd == "renew":
-        ok = bool(lease_id) and renew(lock, lease_id, args.ttl)
-        receipt(args.receipt, "renewed" if ok else "renew_refused", resource=args.resource)
-        return 0 if ok else 1
     ok = bool(lease_id) and release(lock, lease_id)
     reason = "released" if ok else ("nothing_acquired" if not lease_id else "not_ours_or_gone")
     receipt(args.receipt, "released" if ok else "not_released", resource=args.resource,
@@ -239,6 +227,8 @@ def main(argv):
     if idfile and idfile.exists():
         with contextlib.suppress(OSError):
             idfile.unlink()
+    if not ok:
+        print("::warning::lease %s not released (%s); left in place" % (args.resource, reason), file=sys.stderr)
     print("lease: %s (%s)" % (args.resource, reason))
     return 0  # an always() release must never fail the job
 

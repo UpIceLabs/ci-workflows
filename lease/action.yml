@@ -37,6 +37,10 @@ runs:
       run: |
         set -euo pipefail
         case "$LEASE_MODE" in acquire|release) ;; *) echo "lease: mode must be acquire or release" >&2; exit 2 ;; esac
+        if ! [[ "$LEASE_RESOURCE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+          if [ "$LEASE_MODE" = release ]; then echo "::warning::lease release skipped: invalid resource name" >&2; exit 0; fi
+          echo "lease: resource must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}" >&2; exit 2
+        fi
         receipt="${RUNNER_TEMP:?}/lease-receipts/${LEASE_RESOURCE}.jsonl"
         idfile="${RUNNER_TEMP}/lease-receipts/${LEASE_RESOURCE}.id"
         mkdir -p "${RUNNER_TEMP}/lease-receipts"
