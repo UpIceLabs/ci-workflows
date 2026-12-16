@@ -2,7 +2,7 @@
 # Run the selected scope. Narrowing needs a safe selection; otherwise run the full command.
 # File names come from the NUL-separated list and are passed as separate arguments, never re-split.
 if [ "${EFFECTIVE:-full}" = "changed" ]; then
-  export CHANGED_FILES="$RUNNER_TEMP/changed-files.txt" CHANGED_FILES_Z="$RUNNER_TEMP/changed-files.z"
+  export CHANGED_FILES="$RUNNER_TEMP/changed-files.txt" CHANGED_FILES_Z="$RUNNER_TEMP/changed-files.z" RUST_PACKAGES="$RUNNER_TEMP/rust-packages.txt"
   if [ -n "${CHANGED_COMMAND:-}" ]; then bash -c "$CHANGED_COMMAND"; exit $?; fi
   all=(); while IFS= read -r -d '' f; do all+=("$f"); done < "$CHANGED_FILES_Z"
   if [ "$KIND" = "node" ]; then
@@ -15,6 +15,9 @@ if [ "${EFFECTIVE:-full}" = "changed" ]; then
     elif [ "${#files[@]}" -gt 0 ] && grep -q '"jest"' package.json 2>/dev/null; then
       "${prefix[@]}" jest --findRelatedTests --passWithNoTests "${files[@]}"; exit $?
     fi
+  elif [ "$KIND" = "rust" ]; then
+    pkgs=(); while IFS= read -r p; do [ -n "$p" ] && pkgs+=(-p "$p"); done < "$RUST_PACKAGES"
+    if [ "${#pkgs[@]}" -gt 0 ]; then cargo test --locked --color never "${pkgs[@]}"; exit $?; fi
   elif [ "$KIND" = "python" ]; then
     only_py=1; tests=(); srcs=()
     for f in "${all[@]}"; do

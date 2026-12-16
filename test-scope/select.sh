@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # changed on pull_request, full on every other event. Any doubt falls open to full. Never fails.
 set -u
-effective=full; reason=""; changed=0
-: > "$RUNNER_TEMP/changed-files.txt"; : > "$RUNNER_TEMP/changed-files.z"
+here=$(cd "$(dirname "$0")" && pwd)
+effective=full; reason=""; changed=0; packages=0
+: > "$RUNNER_TEMP/changed-files.txt"; : > "$RUNNER_TEMP/changed-files.z"; : > "$RUNNER_TEMP/rust-packages.txt"
 case "$SCOPE" in
   auto) if [ "$EVENT" = "pull_request" ]; then want=changed; else want=full; reason="event-$EVENT"; fi ;;
   full) want=full; reason="requested-full" ;;
@@ -11,6 +12,7 @@ esac
 case "$KIND" in
   node) shared='(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|bun\.lockb?|\.npmrc|\.yarnrc(\.yml)?|tsconfig[^/]*\.json|(jest|vitest|vite)\.config\.[a-z]+|\.nvmrc)$|^\.github/' ;;
   python) shared='(^|/)(requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|tox\.ini|pytest\.ini|conftest\.py|uv\.lock|poetry\.lock|Pipfile(\.lock)?|constraints[^/]*\.txt|\.python-version)$|^\.github/' ;;
+  rust) shared='(^|/)(rustfmt\.toml|\.rustfmt\.toml|clippy\.toml|\.clippy\.toml|deny\.toml)$|^\.github/' ;;
   *) want=full; reason="unknown-kind"; shared='^$' ;;
 esac
 if [ "$want" = "changed" ]; then
@@ -32,9 +34,20 @@ if [ "$want" = "changed" ]; then
         mv "$RUNNER_TEMP/changed-files.rel" "$RUNNER_TEMP/changed-files.z"
         tr '\0' '\n' < "$RUNNER_TEMP/changed-files.z" > "$RUNNER_TEMP/changed-files.txt"
       fi
-      if grep -Eq "$shared" "$RUNNER_TEMP/changed-files.txt"; then reason="shared-config-changed"; else effective=changed; fi
+      list="$RUNNER_TEMP/changed-files.txt"
+      if [ "$KIND" = rust ] && grep -Eq '(^|/)build\.rs$' "$list"; then reason="build-script-changed"
+      elif [ "$KIND" = rust ] && grep -Eq '(^|/)Cargo\.(toml|lock)$' "$list"; then reason="workspace-manifest-or-lockfile-changed"
+      elif [ "$KIND" = rust ] && grep -Eq '(^|/)(rust-toolchain(\.toml)?|\.cargo/.*)$' "$list"; then reason="toolchain-or-cargo-config-changed"
+      elif grep -Eq "$shared" "$list"; then reason="shared-config-changed"
+      elif [ "$KIND" != rust ]; then effective=changed
+      elif ! command -v python3 >/dev/null 2>&1; then reason="python3-unavailable"
+      elif ! cargo metadata --no-deps --format-version 1 --offline > "$RUNNER_TEMP/cargo-metadata.json" 2>/dev/null; then reason="cargo-metadata-failed"
+      elif out=$(python3 -I "$here/rust_select.py" "$RUNNER_TEMP/cargo-metadata.json" "$RUNNER_TEMP/changed-files.z" "$RUNNER_TEMP/rust-packages.txt"); then
+        effective=changed; packages=$(wc -l < "$RUNNER_TEMP/rust-packages.txt" | tr -d ' ')
+      else reason=$(printf '%s' "${out:-rust-selection-failed}" | head -n1); : > "$RUNNER_TEMP/rust-packages.txt"
+      fi
     fi
   fi
 fi
-{ echo "effective=$effective"; echo "reason=$reason"; echo "changed=$changed"; } >> "$GITHUB_OUTPUT"
-echo "test-scope: requested=$SCOPE effective=$effective reason=${reason:-none} changed=$changed"
+{ echo "effective=$effective"; echo "reason=$reason"; echo "changed=$changed"; echo "packages=$packages"; } >> "$GITHUB_OUTPUT"
+echo "test-scope: requested=$SCOPE effective=$effective reason=${reason:-none} changed=$changed packages=$packages"

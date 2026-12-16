@@ -84,10 +84,17 @@ or diff fails, the diff is empty, the value or `kind` is unknown, a dependency, 
 test-config or `.github/` file changed, or no safe selection exists. Selection: `kind: python`
 runs changed test files plus test files naming a changed module, only when every changed file is
 `.py`; `kind: node` uses `vitest related` or `jest --findRelatedTests` when `package.json` declares
-one (`exec-prefix` says how to run a local binary). `changed-command` replaces the default selection
-(the newline-separated file list path is in `$CHANGED_FILES`, the NUL-separated one in `$CHANGED_FILES_Z`; a file name containing a newline falls open to the full command). It always writes and uploads `test-scope-receipt-*`
+one (`exec-prefix` says how to run a local binary); `kind: rust` reads `cargo metadata --no-deps`,
+maps each changed file to the workspace package that owns it, adds every workspace package that
+depends on those (directly or not, through normal, dev or build dependencies) and runs
+`cargo test --locked -p ...` for that set. Rust falls open to the full command when any
+`Cargo.toml` or `Cargo.lock`, any `build.rs`, a `rust-toolchain` file or anything under `.cargo/`
+changed, when a selected package is a proc-macro crate, when a changed file belongs to no workspace
+package, when `cargo metadata` fails, or when `python3` is missing; the receipt reason names the case. `changed-command` replaces the default selection
+(the newline-separated file list path is in `$CHANGED_FILES`, the NUL-separated one in `$CHANGED_FILES_Z`, the selected rust package names one per line in `$RUST_PACKAGES`; a file name containing a newline falls open to the full command). It always writes and uploads `test-scope-receipt-*`
 (`test-scope-receipt/v1`: event, requested, effective, reason, changed file count, outcome); the
-upload cannot fail the job. The reusable node and python gates call it for their test step: `test-scope` (default `auto`) sets `scope`; `full` always runs the whole suite.
+upload cannot fail the job. The reusable node and python gates call it for their test step: `test-scope` (default `auto`) sets `scope`; `full` always runs the whole suite. The reusable rust gate does not call it yet; that needs a
+separate change pinned to a reviewed commit of this action.
 
 ```yaml
 - uses: UpIceLabs/ci-workflows/test-scope@REVIEWED_COMMIT_SHA

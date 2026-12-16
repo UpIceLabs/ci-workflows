@@ -2,14 +2,15 @@ name: Test scope
 description: Run the test command changed-first on pull requests and the full suite on every other event, with a receipt
 inputs:
   scope: {description: "auto = changed on pull_request, full otherwise; full = always full", default: auto}
-  kind: {description: "node or python: selects the built-in changed-test selection", required: true}
+  kind: {description: "node, python or rust: selects the built-in changed-test selection", required: true}
   full-command: {description: "Command that runs the whole suite", required: true}
-  changed-command: {description: "Optional command for the changed scope; file list path in CHANGED_FILES", default: ""}
+  changed-command: {description: "Optional command for the changed scope; file list path in CHANGED_FILES, rust package names (one per line) in RUST_PACKAGES", default: ""}
   exec-prefix: {description: "node only: how to run a local binary, e.g. 'pnpm exec' or 'npx --no-install'", default: "npx --no-install"}
   working-directory: {default: "."}
   token: {default: "${{ github.token }}"}
 outputs:
   effective: {description: "changed or full", value: "${{ steps.select.outputs.effective }}"}
+  packages: {description: "rust only: number of workspace packages selected for the changed scope", value: "${{ steps.select.outputs.packages }}"}
 runs:
   using: composite
   steps:
