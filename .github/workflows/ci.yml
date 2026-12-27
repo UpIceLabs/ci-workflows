@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   secret-scan:
     uses: ./.github/workflows/secret-scan.yml
@@ -16,8 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -29,7 +30,43 @@ jobs:
       - run: python -m pip install pytest==8.4.2
       - run: npm test --prefix reachability
       - run: node --test tests/*.test.cjs
+      - run: python -m pytest -q lease/tests
+      - name: Lease action acquires and releases
+        uses: ./lease
+        with: {mode: acquire, resource: ci-selftest, ttl-seconds: "120", wait-seconds: "0", root: "${{ runner.temp }}/leases"}
+      - name: Lease is held and a second holder is refused
+        shell: bash
+        run: |
+          test -d "$RUNNER_TEMP/leases/ci-selftest.lock"
+          ! python3 lease/lease.py acquire --resource ci-selftest --root "$RUNNER_TEMP/leases" --ttl 60 --wait 0
+      - name: Release lease
+        if: always()
+        uses: ./lease
+        with: {mode: release, resource: ci-selftest, root: "${{ runner.temp }}/leases"}
+      - name: Lease is gone after release
+        shell: bash
+        run: test ! -e "$RUNNER_TEMP/leases/ci-selftest.lock"
       - uses: ./reachability
+      - uses: ./ffmpeg
+      - name: Confirm verified media tools on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in ffmpeg ffprobe; do
+            [[ "$(command -v "$tool")" == "$RUNNER_TEMP"/ffmpeg.*/bin/"$tool" ]]
+            "$tool" -version
+          done
+      - name: Stage desktop fixture at workspace root
+        run: |
+          test ! -e Cargo.toml && test ! -e Cargo.lock && test ! -e src || exit 1
+          cp -R tests/fixtures/rust/{Cargo.toml,Cargo.lock,src} .
+      - uses: ./rust-desktop
+  npm-smoke:
+    uses: ./.github/workflows/node-gates.yml
+    with:
+      working-directory: tests/fixtures/npm
+      use-npm: true
+      run-typecheck: false
   node-smoke:
     uses: ./.github/workflows/node-gates.yml
     with:
@@ -39,3 +76,9 @@ jobs:
     uses: ./.github/workflows/python-gates.yml
     with:
       working-directory: tests/fixtures/python
+  rust-smoke:
+    uses: ./.github/workflows/rust-gates.yml
+    with:
+      working-directory: tests/fixtures/rust
+      unoptimized-test-dependencies: true
+      require-ffmpeg: true

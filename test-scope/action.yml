@@ -1,0 +1,22 @@
+name: Test scope
+description: Run the test command changed-first on pull requests and the full suite on every other event, with a receipt
+inputs:
+  scope: {description: "auto = changed on pull_request, full otherwise; full = always full", default: auto}
+  kind: {description: "node or python: selects the built-in changed-test selection", required: true}
+  full-command: {description: "Command that runs the whole suite", required: true}
+  changed-command: {description: "Optional command for the changed scope; file list path in CHANGED_FILES", default: ""}
+  exec-prefix: {description: "node only: how to run a local binary, e.g. 'pnpm exec' or 'npx --no-install'", default: "npx --no-install"}
+  working-directory: {default: "."}
+  token: {default: "${{ github.token }}"}
+outputs:
+  effective: {description: "changed or full", value: "${{ steps.select.outputs.effective }}"}
+runs:
+  using: composite
+  steps:
+    - {id: select, shell: bash, working-directory: "${{ inputs.working-directory }}", run: 'bash "$GITHUB_ACTION_PATH/select.sh"', env: {SCOPE: "${{ inputs.scope }}", KIND: "${{ inputs.kind }}", EVENT: "${{ github.event_name }}", BASE_SHA: "${{ github.event.pull_request.base.sha }}", TOKEN: "${{ inputs.token }}"}}
+    - {id: tests, shell: bash, working-directory: "${{ inputs.working-directory }}", run: 'bash "$GITHUB_ACTION_PATH/run.sh"', env: {EFFECTIVE: "${{ steps.select.outputs.effective }}", KIND: "${{ inputs.kind }}", FULL_COMMAND: "${{ inputs.full-command }}", CHANGED_COMMAND: "${{ inputs.changed-command }}", EXEC_PREFIX: "${{ inputs.exec-prefix }}"}}
+    - {id: receipt, if: "${{ always() }}", shell: bash, run: 'bash "$GITHUB_ACTION_PATH/receipt.sh"', env: {SCOPE: "${{ inputs.scope }}", EFFECTIVE: "${{ steps.select.outputs.effective }}", REASON: "${{ steps.select.outputs.reason }}", CHANGED: "${{ steps.select.outputs.changed }}", EVENT: "${{ github.event_name }}", SHA: "${{ github.sha }}", REPO: "${{ github.repository }}", OUTCOME: "${{ steps.tests.outcome }}", KEY: "${{ inputs.kind }}-${{ inputs.working-directory }}"}}
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      if: ${{ always() }}
+      continue-on-error: true
+      with: {name: "test-scope-receipt-${{ steps.receipt.outputs.key }}", path: "${{ runner.temp }}/test-scope-receipt.json", retention-days: 14, if-no-files-found: ignore}
