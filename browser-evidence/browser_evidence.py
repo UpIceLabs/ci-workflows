@@ -28,12 +28,15 @@ def tests_in(suite: dict):
 
 def verdict(test: dict) -> str:
     """`passed`, `failed` or `skipped`; a test.fail() that failed as declared is `expected-failure`."""
-    last = test["results"][-1]["status"] if test["results"] else "skipped"
-    if test["status"] == "unexpected":
+    status = test["status"]
+    if status == "unexpected":
         return "failed"
-    if test["status"] in ("expected", "flaky"):
-        return "passed" if last == "passed" else "expected-failure"
-    return "skipped"
+    if status == "skipped":
+        return "skipped"
+    if status not in ("expected", "flaky"):
+        raise ValueError(f"unknown test status {status!r}")
+    ran = any(result["status"] == "passed" for result in test["results"])
+    return "passed" if ran and test["expectedStatus"] != "failed" else "expected-failure"
 
 
 def judge(data: dict, minimum: int, ignored: set[str]) -> str:
@@ -44,8 +47,8 @@ def judge(data: dict, minimum: int, ignored: set[str]) -> str:
         tests = [test for suite in data["suites"] for test in tests_in(suite)]
         verdicts = [(test.get("projectName", ""), verdict(test)) for test in tests]
         known = {p["name"] for p in data.get("config", {}).get("projects", [])} | {p for p, _ in verdicts}
-        unexpected = int(data["stats"].get("unexpected", 0))
-        errors = [e.get("message") or "no message" for e in data.get("errors", [])]
+        unexpected = int(data["stats"]["unexpected"])
+        errors = [e.get("message") or "no message" for e in data["errors"]]
     except (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError) as exc:
         raise NotEvidence(f"not a Playwright JSON report ({type(exc).__name__}: {exc})") from exc
 
@@ -73,22 +76,18 @@ def load(path: Path) -> dict:
         raise NotEvidence(f"not a Playwright JSON report ({exc})") from exc
 
 
-def at_least_one(value: str) -> int:
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be 1 or more")
-    return number
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--report", required=True, type=Path, help="Playwright JSON report")
-    parser.add_argument("--min-executed", type=at_least_one, default=1, help="tests that must run and pass")
+    parser.add_argument("--min-executed", default="1", help="tests that must run and pass")
     parser.add_argument("--ignore-projects", default="", help="project names, one per line, that do not count")
     args = parser.parse_args(argv)
+    if not args.min_executed.isdecimal() or int(args.min_executed) < 1:
+        print(f"::error::browser-evidence: min-executed must be a whole number, 1 or more, not {args.min_executed!r}")
+        return 2
     ignored = {line.strip() for line in args.ignore_projects.splitlines() if line.strip()}
     try:
-        print(f"browser-evidence: {judge(load(args.report), args.min_executed, ignored)}")
+        print(f"browser-evidence: {judge(load(args.report), int(args.min_executed), ignored)}")
     except NotEvidence as exc:
         print(f"::error::browser-evidence: {' '.join(str(exc).split())[:500]}")
         return 1

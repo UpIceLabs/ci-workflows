@@ -11,8 +11,11 @@ HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "browser_evidence.py"
 
 
-def case(status, *results, project="web"):
-    return {"projectName": project, "status": status, "results": [{"status": r} for r in results]}
+def case(status, *results, project="web", expected="passed"):
+    return {
+        "projectName": project, "expectedStatus": expected, "status": status,
+        "results": [{"status": r} for r in results],
+    }
 
 
 PASS = case("expected", "passed")
@@ -73,6 +76,20 @@ def test_malformed_report_fails(check, content):
     refused(check(content), "not a Playwright JSON report")
 
 
+@pytest.mark.parametrize("path", [("errors",), ("stats",), ("stats", "unexpected")])
+def test_report_without_its_failure_fields_is_malformed(check, path):
+    data = report(PASS)
+    node = data
+    for key in path[:-1]:
+        node = node[key]
+    del node[path[-1]]
+    refused(check(data), "not a Playwright JSON report")
+
+
+def test_unknown_status_is_malformed(check):
+    refused(check(report(PASS, case("bogus", "failed"))), "bogus")
+
+
 def test_no_tests_collected_fails(check):
     refused(check(report()), "0 executed")
 
@@ -82,7 +99,7 @@ def test_tests_that_never_started_do_not_count(check):
 
 
 def test_expected_failure_alone_is_not_a_pass(check):
-    refused(check(report(case("expected", "failed"))), "0 executed")
+    refused(check(report(case("expected", "failed", expected="failed"))), "0 executed")
 
 
 def test_failure_blocks_even_with_a_pass(check):
@@ -96,6 +113,8 @@ def test_top_level_error_blocks_on_one_line(check):
 
 def test_a_retry_that_passed_counts(check):
     assert check(report(case("flaky", "failed", "passed"))).returncode == 0
+    assert check(report(case("flaky", "passed", "skipped"))).returncode == 0
+    refused(check(report(case("flaky", "passed", "failed", expected="failed"))), "0 executed")
 
 
 def test_minimum_is_a_parameter(check):
@@ -106,7 +125,8 @@ def test_minimum_is_a_parameter(check):
 @pytest.mark.parametrize("value", ["0", "-1", "", "many"])
 def test_minimum_below_one_is_refused(check, value):
     result = check(report(PASS), f"--min-executed={value}")
-    assert result.returncode == 2 and "--min-executed" in result.stderr
+    assert result.returncode == 2 and result.stderr == ""
+    assert len(result.stdout.splitlines()) == 1 and "min-executed must be" in result.stdout
 
 
 def test_ignored_project_does_not_count(check):

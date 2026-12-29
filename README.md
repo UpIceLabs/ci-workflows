@@ -313,5 +313,7 @@ unless enough tests ran and passed. It needs Python 3.9 or later on the runner.
 - Some skips are allowed as long as `min-executed` is met. Raise it to catch a partly skipped run.
 - List login or seed projects in `ignore-projects`, one name per line. Otherwise their passing
   setup test counts, and a run whose real tests were all skipped still passes.
-- Keep the test step's own exit code: no `continue-on-error`. Write the report under
-  `runner.temp`, so that a report from an earlier run is never read.
+- Keep the test step's own exit code: no `continue-on-error`. The report does not show every
+  reason a run failed, for example `failOnFlakyTests`.
+- The check cannot tell an old report from a new one. Write it under `runner.temp`, with a
+  different file name for each test step in a job.
