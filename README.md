@@ -298,12 +298,15 @@ Playwright exits 0 when every test was skipped, so a run that checked nothing lo
 unless enough tests ran and passed. It needs Python 3.9 or later on the runner.
 
 ```yaml
+- id: before
+  run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
 - run: npx playwright test --reporter=list,json
   env:
     PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/browser-report.json
 - uses: UpIceLabs/ci-workflows/browser-evidence@REVIEWED_COMMIT_SHA
   with:
     report: ${{ runner.temp }}/browser-report.json
+    started-after: ${{ steps.before.outputs.at }}
 ```
 
 - It fails with one line when the report is missing or malformed, a test failed, Playwright
@@ -311,9 +314,15 @@ unless enough tests ran and passed. It needs Python 3.9 or later on the runner.
 - A test that passed on a retry counts. A skipped, interrupted or never started test does not,
   and neither does a `test.fail()` that failed as declared.
 - Some skips are allowed as long as `min-executed` is met. Raise it to catch a partly skipped run.
-- List login or seed projects in `ignore-projects`, one name per line. Otherwise their passing
-  setup test counts, and a run whose real tests were all skipped still passes.
+- Every project with tests in the report needs at least one that passed, so a passing login or seed
+  project does not cover for a browser project that was skipped. List a project in
+  `ignore-projects`, one name per line, when it may be idle or should not count. List login and
+  seed projects there: otherwise their tests count towards `min-executed`.
+- A project whose tests were never collected is not in the report, so the check cannot notice that it is absent.
+- `started-after` is required. Note the time in a step just before the tests; a report whose run
+  started earlier is refused, whether an earlier step or an earlier job on the same runner left it.
+  For a report merged from shards, note the time before the first shard: the merged report carries
+  the shards' start.
+- A flaky test fails the check when the run sets `failOnFlakyTests`.
 - Keep the test step's own exit code: no `continue-on-error`. The report does not show every
-  reason a run failed, for example `failOnFlakyTests`.
-- The check cannot tell an old report from a new one. Write it under `runner.temp`, with a
-  different file name for each test step in a job.
+  reason a run failed.

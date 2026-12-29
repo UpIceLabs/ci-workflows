@@ -4,6 +4,9 @@ inputs:
   report:
     description: Path of the Playwright JSON report, relative to the workspace or absolute
     required: true
+  started-after:
+    description: Seconds since 1970 (`date +%s`), noted by a step just before the tests. A report of an earlier run is refused.
+    required: true
   min-executed:
     description: Tests that must run and pass. 1 or more.
     default: "1"
@@ -16,6 +19,7 @@ runs:
     - shell: bash
       env:
         REPORT: ${{ inputs.report }}
+        STARTED_AFTER: ${{ inputs.started-after }}
         MIN_EXECUTED: ${{ inputs.min-executed }}
         IGNORE_PROJECTS: ${{ inputs.ignore-projects }}
-      run: python3 "$GITHUB_ACTION_PATH/browser_evidence.py" "--report=$REPORT" "--min-executed=$MIN_EXECUTED" "--ignore-projects=$IGNORE_PROJECTS"
+      run: python3 "$GITHUB_ACTION_PATH/browser_evidence.py" "--report=$REPORT" "--started-after=$STARTED_AFTER" "--min-executed=$MIN_EXECUTED" "--ignore-projects=$IGNORE_PROJECTS"
