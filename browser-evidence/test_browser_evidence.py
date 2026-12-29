@@ -86,6 +86,14 @@ def test_report_without_its_failure_fields_is_malformed(check, path):
     refused(check(data), "not a Playwright JSON report")
 
 
+@pytest.mark.parametrize(
+    "field,value", [("errors", {}), ("errors", ""), ("stats", {"unexpected": 0.5}),
+                    ("stats", {"unexpected": -1}), ("stats", {"unexpected": False})],
+)
+def test_failure_field_of_the_wrong_type_is_malformed(check, field, value):
+    refused(check({**report(PASS), field: value}), "not a Playwright JSON report")
+
+
 def test_unknown_status_is_malformed(check):
     refused(check(report(PASS, case("bogus", "failed"))), "bogus")
 

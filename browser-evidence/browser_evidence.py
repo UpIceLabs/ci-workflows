@@ -42,12 +42,14 @@ def verdict(test: dict) -> str:
 def judge(data: dict, minimum: int, ignored: set[str]) -> str:
     """The success line, or NotEvidence."""
     try:
-        if not isinstance(data["suites"], list):
-            raise TypeError("suites is not a list")
+        unexpected = data["stats"]["unexpected"]
+        if not isinstance(data["suites"], list) or not isinstance(data["errors"], list):
+            raise TypeError("suites and errors must be lists")
+        if type(unexpected) is not int or unexpected < 0:
+            raise TypeError("stats.unexpected must be a count")
         tests = [test for suite in data["suites"] for test in tests_in(suite)]
         verdicts = [(test.get("projectName", ""), verdict(test)) for test in tests]
         known = {p["name"] for p in data.get("config", {}).get("projects", [])} | {p for p, _ in verdicts}
-        unexpected = int(data["stats"]["unexpected"])
         errors = [e.get("message") or "no message" for e in data["errors"]]
     except (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError) as exc:
         raise NotEvidence(f"not a Playwright JSON report ({type(exc).__name__}: {exc})") from exc
