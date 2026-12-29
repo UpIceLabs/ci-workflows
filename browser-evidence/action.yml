@@ -1,0 +1,21 @@
+name: Browser evidence
+description: Fail a browser run in which too few tests ran and passed, including one where every test was skipped
+inputs:
+  report:
+    description: Path of the Playwright JSON report, relative to the workspace or absolute
+    required: true
+  min-executed:
+    description: Tests that must run and pass. 1 or more.
+    default: "1"
+  ignore-projects:
+    description: Playwright project names, one per line, that do not count, for example a login setup project
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REPORT: ${{ inputs.report }}
+        MIN_EXECUTED: ${{ inputs.min-executed }}
+        IGNORE_PROJECTS: ${{ inputs.ignore-projects }}
+      run: python3 "$GITHUB_ACTION_PATH/browser_evidence.py" "--report=$REPORT" "--min-executed=$MIN_EXECUTED" "--ignore-projects=$IGNORE_PROJECTS"

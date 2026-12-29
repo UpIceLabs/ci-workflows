@@ -240,6 +240,7 @@ Requires Node.js 22+, npm, Python 3.12+, pytest and stable Rust with Cargo and r
 npm ci --ignore-scripts --prefix reachability
 npm test --prefix reachability
 node --test tests/*.test.cjs
+python3 -m pytest browser-evidence/test_browser_evidence.py -q
 node reachability/check-reachability.cjs .
 ```
 
@@ -289,3 +290,28 @@ always runs:
 - Lock directories live under `~/.ci-leases` on the runner unless `root` is set.
 - Resource names match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
 - Never hold a lease around a job that decides a merge on mothership, auditor or gatekeeper.
+
+## Browser evidence
+
+Playwright exits 0 when every test was skipped, so a run that checked nothing looks green.
+`browser-evidence/` is a composite Action that reads the run's JSON report and fails the job
+unless enough tests ran and passed. It needs Python 3.9 or later on the runner.
+
+```yaml
+- run: npx playwright test --reporter=list,json
+  env:
+    PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/browser-report.json
+- uses: UpIceLabs/ci-workflows/browser-evidence@REVIEWED_COMMIT_SHA
+  with:
+    report: ${{ runner.temp }}/browser-report.json
+```
+
+- It fails with one line when the report is missing or malformed, a test failed, Playwright
+  reported an error outside the tests, or fewer than `min-executed` tests (default 1) passed.
+- A test that passed on a retry counts. A skipped, interrupted or never started test does not,
+  and neither does a `test.fail()` that failed as declared.
+- Some skips are allowed as long as `min-executed` is met. Raise it to catch a partly skipped run.
+- List login or seed projects in `ignore-projects`, one name per line. Otherwise their passing
+  setup test counts, and a run whose real tests were all skipped still passes.
+- Keep the test step's own exit code: no `continue-on-error`. Write the report under
+  `runner.temp`, so that a report from an earlier run is never read.
