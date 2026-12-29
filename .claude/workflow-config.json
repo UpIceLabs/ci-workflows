@@ -1,0 +1,4 @@
+{
+  "model_routing": {"review_only": "codex"},
+  "reviewers": [{"id": "codex", "kind": "cli"}]
+}
